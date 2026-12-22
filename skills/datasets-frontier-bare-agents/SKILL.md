@@ -1,5 +1,5 @@
 ---
-name: bare-agents
+name: datasets-frontier-bare-agents
 description: "Use when someone wants independent readers, a separate worker, a model chain, or a patch drafted, reviewed, challenged or chosen from several attempts. Covers choosing what to run, tool limits, cost planning and checking results. Skip it for small lookups, mechanical edits or a passing mention of agents."
 ---
 

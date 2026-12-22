@@ -21,9 +21,9 @@ import run_chain
 
 HERE = Path(__file__).resolve().parent
 CHAIN = HERE / "run_chain.py"
-REAL_BRIDGE = HERE.parents[3] / "prefetch" / "skills" / "prefetch" / "scripts" / "bridge.py"
+REAL_BRIDGE = HERE.parents[3] / "prefetch" / "skills" / "datasets-frontier-prefetch" / "scripts" / "bridge.py"
 if not REAL_BRIDGE.is_file():
-    REAL_BRIDGE = HERE.parents[3] / "Frontier-Prefetch" / "skills" / "prefetch" / "scripts" / "bridge.py"
+    REAL_BRIDGE = HERE.parents[3] / "Datasets-Frontier-Prefetch" / "skills" / "datasets-frontier-prefetch" / "scripts" / "bridge.py"
 
 # A bridge with the same shape as prefetch's: `call` reads LIVE.json and asks the holder; exit 3 when it is not
 # live, exit 4 when the holder refuses. Started as a process, it also logs its arguments, so a test can count them.

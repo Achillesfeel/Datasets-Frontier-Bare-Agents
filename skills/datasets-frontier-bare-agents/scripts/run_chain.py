@@ -18,10 +18,10 @@ Usage:
 
 Examples:
   python run_chain.py run chain.json --cap-usd 6
-  python run_chain.py run chain.json w3 --live-index .prefetch/live --bridge prefetch/skills/prefetch/scripts/bridge.py
+  python run_chain.py run chain.json w3 --live-index .prefetch/live --bridge Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch/scripts/bridge.py
 Where Python is installed as python3:
   python3 run_chain.py run chain.json --cap-usd 6
-  python3 run_chain.py run chain.json w3 --live-index .prefetch/live --bridge prefetch/skills/prefetch/scripts/bridge.py
+  python3 run_chain.py run chain.json w3 --live-index .prefetch/live --bridge Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch/scripts/bridge.py
 
 The config is one JSON file. Paths in it are relative to the config file's folder.
   {"source_root": "plugins",

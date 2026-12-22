@@ -8,14 +8,18 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 def neighbouring_prefetch():
-    """Support the two Frontier clones and the original sibling layout."""
-    script = Path("skills/prefetch/scripts/job_packet.py")
+    """Resolve a sibling checkout or the exact matching installed pair."""
+    script = Path("skills/datasets-frontier-prefetch/scripts/job_packet.py")
     parent = HERE.parents[3]
-    for name in ("Frontier-Prefetch", "prefetch"):
+    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.5.1":
+        match = parent.parent / "datasets-frontier-prefetch" / "1.9.1" / script
+        if match.is_file():
+            return match
+    for name in ("Datasets-Frontier-Prefetch", "datasets-frontier-prefetch", "prefetch"):
         path = parent / name / script
         if path.is_file():
             return path
-    return parent / "Frontier-Prefetch" / script
+    return parent / "Datasets-Frontier-Prefetch" / script
 
 
 PREFETCH = neighbouring_prefetch()

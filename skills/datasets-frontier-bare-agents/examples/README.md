@@ -1,6 +1,6 @@
 # Two small jobs to try
 
-Start in the kit directory containing both `Frontier-Prefetch/` and `Frontier-Bare-Agents/`.
+Start in the kit directory containing both `Datasets-Frontier-Prefetch/` and `Datasets-Frontier-Bare-Agents/`.
 Use Python 3.10 or newer. Substitute `python3` if needed. Both examples use
 fictional inputs and the Python standard library.
 
@@ -15,8 +15,8 @@ the original brief and checks the opening question. Reviewers still need
 to judge the wording and spot any new promises.
 
 ```sh
-python -I -B Frontier-Bare-Agents/skills/bare-agents/examples/prepare.py notice notice-job
-python -I -B Frontier-Bare-Agents/skills/bare-agents/scripts/workflow.py plan notice-job/JOB.json
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py notice notice-job
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan notice-job/JOB.json
 ```
 
 ### Repair a two-file regression
@@ -27,8 +27,8 @@ evaluates just the permitted integer arithmetic against expected row ranges
 for five page sizes. It never imports the candidate code.
 
 ```sh
-python -I -B Frontier-Bare-Agents/skills/bare-agents/examples/prepare.py paging paging-job
-python -I -B Frontier-Bare-Agents/skills/bare-agents/scripts/workflow.py plan paging-job/JOB.json
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py paging paging-job
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan paging-job/JOB.json
 ```
 
 Each preparation creates a fresh directory with `JOB.json`, `src/` and
@@ -52,8 +52,8 @@ arithmetic and a separate reference calculation. It uses the trusted
 `check.py` beside it. The proposed Python files are never imported.
 
 ```sh
-python -I -B Frontier-Bare-Agents/skills/bare-agents/examples/prepare.py paging challenge-job --adversarial
-python -I -B Frontier-Bare-Agents/skills/bare-agents/scripts/workflow.py plan challenge-job/JOB.json
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py paging challenge-job --adversarial
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan challenge-job/JOB.json
 ```
 
 For two competing repairs, add `--contest` to the preparation command and
@@ -114,7 +114,7 @@ Only after approval, replace `APPROVED_USD` with the agreed number and
 choose one job. A run can use paid Claude access and runs the local checker.
 
 ```sh
-python -I -B Frontier-Bare-Agents/skills/bare-agents/scripts/workflow.py run notice-job/JOB.json --execute --cap-usd APPROVED_USD
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py run notice-job/JOB.json --execute --cap-usd APPROVED_USD
 ```
 
 For the repair, use `paging-job/JOB.json` and its own approved limit. Read

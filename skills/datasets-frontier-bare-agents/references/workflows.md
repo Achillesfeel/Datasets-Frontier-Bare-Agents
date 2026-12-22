@@ -36,7 +36,7 @@ executing generated code. Start with `src/label.txt` containing `Closed` and a n
   "editable": ["label.txt"],
   "output": "result-01",
   "request": "Replace Closed with Open and retain the final newline.",
-  "prefetch": "../Frontier-Prefetch/skills/prefetch/scripts/job_packet.py",
+  "prefetch": "../Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch/scripts/job_packet.py",
   "check": ["python", "-I", "-B", "-c", "from pathlib import Path; raise SystemExit(Path('label.txt').read_text() != 'Open\\n')"],
   "recipe": "quick",
   "model": "haiku",

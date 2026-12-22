@@ -1,8 +1,12 @@
 # Changelog
 
+## 2.5.1
+
+Use `datasets-frontier-bare-agents` for the plugin and its skill. Repository links, examples and checks now use the Datasets Frontier names. Existing Python file names and job fields still work.
+
 ## 2.5.0
 
-First release in [Frontier-Bare-Agents](https://github.com/Achillesfeel/Frontier-Bare-Agents). The public predecessor ended at [2.2.0](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f). The MIT licence and command names carry over.
+First release in [Datasets-Frontier-Bare-Agents](https://github.com/Achillesfeel/Datasets-Frontier-Bare-Agents). The public predecessor ended at [2.2.0](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f). The MIT licence and command names carry over.
 
 - Plan a batch before spending, including its load check. Track missing receipts and stop an empty chain stage.
 - Run quick, review, adversarial and contest workflows on Prefetch snapshots. Recheck a selected proposal before writing the patch.
