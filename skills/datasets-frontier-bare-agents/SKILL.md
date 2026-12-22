@@ -18,6 +18,16 @@ Cost follows turns times context: every tool call re-reads the whole conversatio
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
 - Use `workflow.py` to propose a locally checked patch to known text files. See the [examples](examples/README.md).
 
+For a change that matters, take the [measured route](references/workflows.md#start-from-a-brief). Plan and approve each paid step:
+
+1. State the whole job. `workflow.py brief` drafts a list of what to state. The user must read and correct it, then save it as the job's `brief_file`. A precise request can skip the draft.
+2. `workflow.py check` drafts the check. Read it before the job runs it: a wrong check certifies a wrong patch, and the measured runs skipped this step. Use Opus as `check_model` when a wrong patch is costly. Haiku could not write it.
+3. Recipe `gated` with a model `ladder` then runs behind that check. The measured runs set `stop_if_baseline_passes` and `share_check_output` to `true`. Both default to `false`. The second sends check log text to a model.
+
+On 24 fresh jobs with a model standing in for the user, these commands gave 23 of 24 correct and none wrong with Opus drafting the check, and 19 of 24 with 3 wrong with Sonnet. Opus alone on the vague request gave 22 of 48. With a precise request and no check, a Sonnet one-shot fixed 36 of 36 jobs that needed a fix; the route's gain was leaving sound code alone.
+
+Correct patches followed the user's own words. Drafts nobody read gave 14 of 48 correct and 30 wrong patches, so `workflow.py` refuses an untouched draft. It cannot detect a half-read one. One typed line gave 25 and a paragraph 32.
+
 ## Pick a [workflow recipe](references/workflows.md)
 
 - `quick` suits a precise change with a strong check.

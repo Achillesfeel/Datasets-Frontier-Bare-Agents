@@ -84,7 +84,7 @@ These come from one run of 198 small doers on one laptop. Compare side by side o
 - **Exit 10** means at least one worker failed. Read its `error` in `live.jsonl`.
 - **Exit 11** means a usage limit. Wait before relaunching.
 - **Exit 12** means the probe failed or loaded too many tokens. No worker started.
-- A timeout stops the worker tree and leaves its cost unknown. Any older `result.json` remains.
+- A timeout stops the worker tree and leaves its cost unknown. Its `result.json` is rewritten with `"timed_out": true` and the partial output, so no older file remains.
 
 ## Merge
 

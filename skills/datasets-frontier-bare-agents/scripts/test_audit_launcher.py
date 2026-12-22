@@ -7,6 +7,7 @@ No claude call. Run with: python3 -m pytest -q test_audit_launcher.py
 import importlib.util
 import json
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -29,6 +30,10 @@ import json, pathlib, sys, time
 mode, args = sys.argv[1], sys.argv[2:]
 here = pathlib.Path.cwd()
 discovery = "stream-json" in args and "Reply OK" in args
+if mode == "slowstart":
+    if discovery:
+        (here / "discovered").touch()
+    time.sleep(0.5)
 prompt = "" if discovery else sys.stdin.read()
 probe = prompt == "Reply OK"
 if discovery:
@@ -135,3 +140,41 @@ def test_skill_option_switches_every_other_skill_off(monkeypatch, capsys, tmp_pa
     assert (tmp_path / "w0" / ".claude" / "skills" / "given" / "SKILL.md").is_file()
     data = json.loads((tmp_path / "w0" / ".claude" / "settings.json").read_text(encoding="utf-8"))
     assert data["skillOverrides"] == {"dataviz": "off", "other": "off"}
+
+
+def _skilled_wave(monkeypatch, capsys, root, count, prepare=None):
+    """Set up a --skill wave whose claude takes 0.5 s to start. Returns the seconds until the first worker would
+    start, the folders discovery started claude in, and each folder's overrides."""
+    given = root / "given"
+    given.mkdir(parents=True)
+    (given / "SKILL.md").write_text("given", encoding="utf-8")
+    folders = [root / f"w{i}" for i in range(count)]
+    for folder in folders:
+        folder.mkdir()
+        if prepare:
+            prepare(folder)
+    ready = []
+    with monkeypatch.context() as m:
+        m.setattr(tw, "run_one", lambda *a: ready.append(time.monotonic()) or {"ok": True, "cost_usd": 0, "turns": 1})
+        begun = time.monotonic()
+        code, _, err = run_doer(m, capsys, root, "slowstart", "--skill", str(given), "--jobs", "4",
+                                "--confirm-count", str(count), folders=count)
+    assert code == 0, err
+    started = [f.name for f in folders if (f / "discovered").exists()]
+    overrides = [json.loads((f / ".claude" / "settings.json").read_text(encoding="utf-8"))["skillOverrides"]
+                 for f in folders]
+    return ready[0] - begun, started, overrides
+
+
+def test_equal_folders_share_one_discovery_start(monkeypatch, capsys, tmp_path):
+    # Every folder got its skills from the launcher, yet each one cost a full CLI start before the probe.
+    def differ(folder):   # an own skill in each folder: every one still needs its own list
+        (folder / ".claude" / "skills" / f"own-{folder.name}").mkdir(parents=True)
+
+    fast, started, overrides = _skilled_wave(monkeypatch, capsys, tmp_path / "equal", 24)
+    assert started == ["w0"]
+    assert overrides == [{"dataviz": "off"}] * 24
+    slow, started, overrides = _skilled_wave(monkeypatch, capsys, tmp_path / "differ", 24, differ)
+    assert len(started) == 24
+    assert overrides == [{f"own-w{i}": "off", "dataviz": "off"} for i in range(24)]
+    assert fast < slow / 2, (fast, slow)

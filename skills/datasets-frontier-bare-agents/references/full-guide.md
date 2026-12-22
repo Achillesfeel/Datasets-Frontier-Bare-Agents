@@ -84,7 +84,7 @@ Read page images with many short readers holding a few images each. A reader tha
 
 While agents run, keep working: re-test the results that have landed, check the agents' claims by hand, prepare the next stage and give short status lines. An idle gap costs a re-read.
 
-A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefetch skill folder>`. It builds packets, fires `run_oneshot.py` branches, sends a wider packet to any that answer "not in packet", and hands back a table. Name in its brief the one launcher it may call. Give it the full launcher command and a time limit, and tell it to do each step with one script. Its branches spend outside the doer's own cap, so approve and cap them separately.
+A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefetch skill folder>`. It builds packets, fires `run_oneshot.py` branches, sends a wider packet once (the original packet plus the missing material) to any that answer `needs_context` or "not in packet", and hands back a table. Name in its brief the one launcher it may call. Give it the full launcher command and a time limit, and tell it to do each step with one script. Its branches spend outside the doer's own cap, so approve and cap them separately.
 
 ## Which model for which job
 

@@ -12,7 +12,8 @@ Those numbers are for one measured machine (a laptop with 16 logical processors 
 runs: a doer's shell call took about 10 seconds with one or two agents running, 14 to 15 with three to ten, 22 with
 eleven to twenty and 48 above twenty, while reading and writing files did not slow at all. Above twenty side by
 side, one start in forty got no answer; at twenty or fewer, none did. They are scaled to this machine's
-processors, capped by free memory (about 300 MB an agent) and lowered when the probe shows throttling.
+processors, capped by free memory (about 300 MB an agent) and lowered when the probe shows throttling. Where a
+container, control group or CPU affinity allows this process less than the machine has, the allowance is used.
 
 Usage:
   calibrate.py                    print the reading and the three settings as JSON
@@ -36,7 +37,9 @@ PER_AGENT_MB = 300          # measured: about a third of a core and 300 MB for o
 SPARE_MB = 2000             # memory left alone for everything else
 LAUNCHER_LIMIT = 16         # --jobs goes to 16; above that, split the folders over two launches
 PROBE_SECONDS = 1.5
+WINDOWS_POOL_LIMIT = 60     # Windows waits on at most 63 handles at once, and the pool needs a few besides its workers
 MEMINFO = PROC_MEMINFO = Path("/proc/meminfo")
+OWN_GROUPS = Path("/proc/self/cgroup")
 SYSFS = Path("/sys")
 POWER_SUPPLY = SYSFS / "class/power_supply"
 PLATFORM_PROFILE = SYSFS / "firmware/acpi/platform_profile"
@@ -74,7 +77,7 @@ def linux_power(root: Path, supplies_dir: Path | None = None, profile_file: Path
         except (OSError, ValueError):
             return ""
 
-    connected, charging = [], set()
+    connected, charging, can_unplug = [], set(), False
     try:
         supplies = list((supplies_dir or root / "class/power_supply").iterdir())
     except OSError:
@@ -83,6 +86,7 @@ def linux_power(root: Path, supplies_dir: Path | None = None, profile_file: Path
         if signal(device / "scope") == "device":
             continue
         kind = signal(device / "type")
+        can_unplug = can_unplug or kind in ("battery", "mains")
         if kind == "battery":
             status = signal(device / "status")
             if status in ("charging", "discharging"):
@@ -91,6 +95,8 @@ def linux_power(root: Path, supplies_dir: Path | None = None, profile_file: Path
             online = signal(device / "online")
             if online in ("0", "1"):
                 connected.append(online == "1")
+    if not can_unplug and not any(connected):
+        connected = []      # idle USB or wireless ports on a machine with no battery say nothing about mains
     mains = any(connected) if connected else next(iter(charging)) if len(charging) == 1 else None
     profile = signal(profile_file or root / "firmware/acpi/platform_profile")
     saver = {"low-power": True, "power-saver": True, "balanced": False, "performance": False}.get(profile)
@@ -125,6 +131,50 @@ def memory_mb() -> tuple[int | None, int | None]:
         return None, None
 
 
+def group_limits() -> tuple[int | None, int | None]:
+    """(processors, free memory in MB) left by Linux control groups, version 1 or 2, or None where nothing is limited.
+    A limit on any parent group counts too. A container often sees its own group at the root."""
+    def words(path):
+        try:
+            return path.read_text(encoding="utf-8").split()
+        except (OSError, ValueError):
+            return []
+
+    def number(path):
+        found = words(path)
+        return int(found[0]) if found and found[0].isdigit() else None      # "max" and -1 mean no limit
+
+    root = SYSFS / "fs/cgroup"
+    folders = {root, root / "cpu", root / "memory"}
+    try:
+        lines = OWN_GROUPS.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        lines = []
+    for line in lines:
+        names, _, own = line.partition(":")[2].partition(":")
+        for name in names.split(","):
+            if name in ("", "cpu", "memory"):       # version 2 has no name here
+                folder = root / name
+                for part in own.strip("/").split("/"):
+                    folder = folder / part
+                    folders.add(folder)
+    processors, free = [], []
+    for folder in folders:
+        pair = words(folder / "cpu.max") or words(folder / "cpu.cfs_quota_us") + words(folder / "cpu.cfs_period_us")
+        if len(pair) == 2 and all(p.isdigit() and int(p) > 0 for p in pair):
+            processors.append(max(1, int(pair[0]) // int(pair[1])))
+        for limit_name, used_name, cache_name in (("memory.max", "memory.current", "inactive_file"),
+                                                  ("memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file")):
+            limit, used = number(folder / limit_name), number(folder / used_name)
+            if limit is None or used is None or limit >= 2**60:     # version 1 writes a huge number for no limit
+                continue
+            stat = words(folder / "memory.stat")
+            cache = dict(zip(stat[::2], stat[1::2])).get(cache_name, "0")
+            used = max(0, used - (int(cache) if cache.isdigit() else 0))    # file cache is given back when needed
+            free.append(max(0, limit - used) // 2**20)
+    return min(processors, default=None), min(free, default=None)
+
+
 def power() -> dict:
     """Read power and saver signals on Linux and Windows. Missing signals stay unknown."""
     if os.name != "nt" or sys.platform.startswith("linux"):
@@ -157,10 +207,11 @@ def probe(cores: int) -> dict:
     """Work done by one busy core, then by every core at once. On a healthy machine the total rises with the core
     count; on a throttled one (battery saver, heat, slow efficiency cores) each core does far less when all are busy."""
     alone = _spin(PROBE_SECONDS)
-    with mp.Pool(cores) as pool:
-        together = sum(pool.map(_spin, [PROBE_SECONDS] * cores))
+    workers = min(cores, WINDOWS_POOL_LIMIT) if os.name == "nt" else cores
+    with mp.Pool(workers) as pool:
+        together = sum(pool.map(_spin, [PROBE_SECONDS] * workers))
     scale = together / max(alone, 1)
-    return {"speed_up_with_all_cores": round(scale, 1), "share_kept_per_core": round(scale / cores, 2)}
+    return {"speed_up_with_all_cores": round(scale, 1), "share_kept_per_core": round(scale / workers, 2)}
 
 
 def settings(cores: int, avail_mb: int | None, share_kept: float | None, saver: bool | None, kind: str = "doers") -> tuple[dict, list[str]]:
@@ -188,14 +239,25 @@ def settings(cores: int, avail_mb: int | None, share_kept: float | None, saver: 
 def reading(run_probe: bool = True) -> dict:
     cores = os.cpu_count() or 2
     total, avail = memory_mb()
+    group_cores, group_free = group_limits()
+    usable = min(cores, group_cores or cores)
+    if hasattr(os, "sched_getaffinity"):    # Linux only: taskset or a cpuset
+        usable = min(usable, len(os.sched_getaffinity(0)))
+    room = min((mb for mb in (avail, group_free) if mb is not None), default=None)
     pw = power()
-    pr = probe(cores) if run_probe else None
+    pr = probe(usable) if run_probe else None
     share = pr["share_kept_per_core"] if pr else None
-    chosen, notes = settings(cores, avail, share, pw["battery_saver"])
-    quiet, more = settings(cores, avail, share, pw["battery_saver"], "no_tools")
+    chosen, notes = settings(usable, room, share, pw["battery_saver"])
+    quiet, more = settings(usable, room, share, pw["battery_saver"], "no_tools")
     notes += [n for n in more if n not in notes]
-    if avail is None and pw["on_mains"] is None and pw["battery_saver"] is None:
-        notes.append("Not measured on this machine: free memory, mains or battery, battery saver")
+    if usable < cores:
+        notes.append(f"This process may use only {usable} of the machine's {cores} logical processors: the settings are scaled to {usable}.")
+    if room != avail:
+        notes.append(f"A control group limit leaves this process {room} MB of memory: the settings use that figure.")
+    signals = (("free memory", room), ("mains or battery", pw["on_mains"]), ("battery saver", pw["battery_saver"]))
+    missing = [name for name, value in signals if value is None]
+    if missing:
+        notes.append(f"Not measured on this machine: {', '.join(missing)}")
     if pw["on_mains"] is False:
         notes.append("Running on battery: plug in before a long wave.")
     notes.append("The plan's usage limit is not measured here: start at low on a new plan and widen while the wave runs.")
@@ -210,7 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--kind", choices=("doers", "no-tools"), default="doers", help="Which kind of agent --volume is for (default doers)")
     ap.add_argument("--no-probe", action="store_true", help="Skip the timed probe")
     a = ap.parse_args(argv)
-    r = reading(not a.no_probe)
+    # With battery saver on the probe cannot change a setting, and --volume does not print its figures.
+    r = reading(not a.no_probe and not (a.volume and power()["battery_saver"]))
     if a.volume:
         chosen = r["agents_at_once" if a.kind == "doers" else "no_tools_at_once"]
         print(min(chosen[a.volume], LAUNCHER_LIMIT))   # every launcher refuses --jobs above LAUNCHER_LIMIT

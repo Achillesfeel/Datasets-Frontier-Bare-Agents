@@ -47,6 +47,13 @@ if mode == "tree":
 if mode == "tree-pipe":   # the grandchild keeps the worker's stdout and stderr open, as a shell's child can
     subprocess.Popen([sys.executable, "-c", %r, "ticks.txt"], stdin=subprocess.DEVNULL)
     time.sleep(12)
+if mode == "partial":   # streams a start, two turns and a limit retry, then stalls until it is stopped
+    for event in ({"type": "system", "subtype": "init", "session_id": "sess-partial-1"},
+                  {"type": "assistant", "message": {"model": "claude-sonnet-x", "content": [{"type": "text", "text": "first half"}]}},
+                  {"type": "assistant", "message": {"model": "claude-sonnet-x", "content": [{"type": "text", "text": "second half"}]}}):
+        print(json.dumps(event), flush=True)
+    print("429 Too Many Requests; retrying", file=sys.stderr, flush=True)
+    time.sleep(12)
 if mode == "timed":   # its own start and end time, around 1.5 s of work
     start = time.time()
     time.sleep(1.5)
@@ -197,11 +204,6 @@ class PerKey(Wave):
         self.assertEqual([name for name, *_ in log], ["w2", "w0", "w1"])
 
 
-def gaps(log):
-    starts = [start for _, start, _ in log]
-    return [b - a for a, b in zip(starts, starts[1:])]
-
-
 class Control(Wave):
     """--control FILE: re-read while the wave runs (every 0.1 s here instead of about once a second)."""
 
@@ -216,6 +218,28 @@ class Control(Wave):
         tmp = self.control.with_suffix(".tmp")
         tmp.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
         os.replace(tmp, self.control)
+
+    def launcher_starts(self):
+        """The launcher's own start times, the ones its stagger counts from: its clock is swapped for one that notes
+        every reading taken outside the main thread. Only job() reads it there (last_start), once per worker; the
+        scheduler runs in the main thread, and --pulse-seconds 0 starts no pulse thread."""
+        starts = []
+
+        class Clock:
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+            @staticmethod
+            def monotonic():
+                now = time.monotonic()
+                if threading.current_thread() is not threading.main_thread():
+                    starts.append(now)
+                return now
+
+        p = mock.patch.object(tw, "time", Clock())
+        p.start()
+        self.addCleanup(p.stop)
+        return starts
 
     def changes(self, err):
         return [line for line in err.splitlines() if line.startswith("run_tool_worker: control: ")]
@@ -241,9 +265,21 @@ class Control(Wave):
     def test_stagger_from_the_control_file(self):
         self.set_control({"stagger": 0.4})
         log = self.recorder(2.5)
+        fake = tw.run_one
+
+        def late_w0(cmd, folder, template, timeout):   # planted skew: w0's thread runs 0.1 s late, as on a busy PC
+            if folder.name == "w0":
+                time.sleep(0.1)
+            return fake(cmd, folder, template, timeout)
+        p = mock.patch.object(tw, "run_one", late_w0)
+        p.start()
+        self.addCleanup(p.stop)
+        starts = self.launcher_starts()
         code, err, _ = self.launch(self.folders(["w0", "w1", "w2"]), "--control", str(self.control), jobs="3")
         self.assertEqual(code, 0, err)
-        self.assertTrue(all(g >= 0.39 for g in gaps(log)), gaps(log))
+        self.assertEqual(len(starts), 3, starts)
+        steps = [b - a for a, b in zip(starts, starts[1:])]
+        self.assertTrue(all(g >= 0.4 - 1e-9 for g in steps), steps)
         self.assertEqual(self.changes(err), ["run_tool_worker: control: stagger 0 -> 0.4"])
 
     def test_pause_starts_nothing_new_and_lets_running_workers_finish(self):
@@ -318,6 +354,24 @@ class TreeKill(Wave):
         self.assertEqual([r["error"] for r in rows], ["timed out after 5s"], err)
         self.assert_stopped_growing(Path(dirs[0]) / "ticks.txt")
 
+    def test_reveals_bug_a_timeout_keeps_the_partial_output_and_replaces_an_old_result(self):
+        self.stand_in("partial")
+        dirs = self.folders(["w0"])
+        old = Path(dirs[0]) / "result.json"
+        old.write_text(json.dumps({"result": "an earlier run's report", "is_error": False}), encoding="utf-8")
+        code, err, rows = self.launch(dirs, "--timeout", "5", jobs="1")
+        row = rows[0]
+        self.assertEqual(row["error"], "timed out after 5s", err)
+        self.assertEqual(row["model_ids"], ["claude-sonnet-x"])
+        self.assertEqual(row["partial_text"], "second half")
+        self.assertEqual(row["session_id"], "sess-partial-1")
+        self.assertTrue(row["limit_hit"], "a worker stuck on 429 retries should stop the wave")
+        self.assertEqual(code, 11, err)
+        saved = json.loads(old.read_text(encoding="utf-8"))
+        self.assertTrue(saved.get("timed_out"), saved)
+        self.assertNotEqual(saved.get("result"), "an earlier run's report")
+        self.assertIn("429", (Path(dirs[0]) / "stderr.txt").read_text(encoding="utf-8"))
+
     @unittest.skipUnless(os.name == "nt", "the job object and its taskkill fallback are Windows only")
     def test_without_a_job_object_taskkill_stops_the_tree_and_says_so_once(self):
         class NoJobs:   # kernel32 as seen by the launcher, refusing to make a job object
@@ -327,7 +381,7 @@ class TreeKill(Wave):
 
         self.stand_in("tree")
         dirs = self.folders(["w0", "w1"])
-        with mock.patch.object(tw, "_kernel32", NoJobs()):
+        with mock.patch.object(tw.bare, "_kernel32", NoJobs()):
             code, err, rows = self.launch(dirs, "--timeout", "5", jobs="2")
         self.assertEqual([r["error"] for r in rows], ["timed out after 5s"] * 2, err)
         self.assertEqual(err.count("could not put a worker in a Windows job object"), 1, err)

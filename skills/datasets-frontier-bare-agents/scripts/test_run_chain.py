@@ -234,7 +234,10 @@ def test_dry_leaves_no_snapshot_and_rerun_reads_changes(job):
     (job/"source/pages/a.md").write_text("Fresh source\n")
     assert run(job, "run")[0] == 0
     assert "Fresh source" in (job/"out/w1/packets/A1-1.md").read_text()
-    assert len((job/"out/spend.jsonl").read_text().splitlines()) == 8
+    # 4 stages, then 3: on the fresh source the writer's edit no longer fits, so no reviewer is started.
+    assert [json.loads(l)["stage"] for l in (job/"out/spend.jsonl").read_text().splitlines()] == [
+        "w1", "w2", "w3", "w4", "w1", "w2", "w4"]
+    assert "# REVIEW 1\n(no reviewer was started" in (job/"out/w4/packets/A.md").read_text()
     assert len(list((job/"out/previous").glob("*/w1/answers/results.jsonl"))) == 1
 
 
@@ -251,7 +254,7 @@ def test_only_successful_readers_contribute_to_partial_run(job):
     stub = STUB.replace('"ok": True', '"ok": p.stem != "A1-1"') + '\nif stage=="w1": sys.exit(10)\n'
     (job/'stub_launcher.py').write_text(stub)
     code, out = run(job, 'run')
-    assert code == 0, out
+    assert code == 6, out     # the chain still runs to its end, but a failed reader is not a clean pass
     assert json.loads((job/'out/w1/picks.json').read_bytes()) == {'A1': []}
     assert len(launches(job)) == 4
 
@@ -269,7 +272,8 @@ def two_workflows(job):
     config["workflows"].append({"name": "B", "files": ["b.md"]})
     (job / "chain.json").write_text(json.dumps(config))
     (job / "answers.json").write_text(json.dumps({
-        **ANSWERS, "w4/B": ANSWERS["w4/A"].replace("pages/a.md", "b.md")
+        **ANSWERS, "w2/B1": ANSWERS["w2/A1"].replace("pages/a.md", "b.md"),
+        "w4/B": ANSWERS["w4/A"].replace("pages/a.md", "b.md")
     }))
     shutil.copytree(job / "source", job / "target")
 
@@ -385,7 +389,7 @@ def test_missing_receipts_and_costs_stay_unknown(job):
     stub = STUB.replace('"cost_usd": 0.01', '"cost_usd": None')
     stub = stub.replace('for p in sorted(packets.glob("*.md")):', 'for p in sorted(packets.glob("*.md"))[:1]:')
     (job / "stub_launcher.py").write_text(stub)
-    assert run(job, "run")[0] == 0
+    assert run(job, "run")[0] == 6    # a missing receipt is a failed agent
     first = json.loads((job / "out/spend.jsonl").read_text().splitlines()[0])
     assert (first["answered"], first["agents"], first["missing"], first["unknown"]) == (1, 2, 1, 3)
 
@@ -418,6 +422,87 @@ def test_bad_tier_budget_never_launches(job, amount):
     (job / "chain.json").write_text(json.dumps(cfg))
     assert run(job, "run")[0] == 2
     assert not launches(job)
+
+
+def spend_rows(job):
+    return [json.loads(line) for line in (job / "out/spend.jsonl").read_text().splitlines()]
+
+
+def test_no_edits_starts_no_reviewer_or_decider(job):
+    """B2-1: writers found nothing to edit, so nothing is paid for review or decision."""
+    note = "NOTE @@ pages/a.md @@ 5 @@ the owner must choose a heading"
+    (job / "answers.json").write_text(json.dumps({**ANSWERS, "w2/A1": note + "\nDONE 0 edits, 1 notes"}))
+    code, out = run(job, "run")
+    assert code == 0, out
+    assert [l["stage"] for l in launches(job)] == ["w1", "w2"]
+    assert [r["stage"] for r in spend_rows(job)] == ["w1", "w2"]
+    assert not (job / "out/w3/packets").exists() and not (job / "out/w4/packets").exists()
+    assert json.loads((job / "out/final/A-edits.json").read_text()) == {"edits": [], "dropped": []}
+    final = (job / "out/final/A-FINAL.md").read_text()
+    assert "No decider was started" in final and "the owner must choose a heading" in final
+    summary = (job / "out/final/SUMMARY.md").read_text()
+    assert "no reviewer started for workflow A" in summary and "no decider started" in summary
+    shutil.copytree(job / "source", job / "target")
+    code, out = run(job, "apply", "--target", str(job / "target"))
+    assert code == 0 and "0 applied, 0 not" in out, out
+
+
+def test_only_workflows_with_edits_get_reviewers_and_deciders(job):
+    """B2-1: one workflow with edits, one without: the count and each stage's cap cover only the first."""
+    config = json.loads((job / "chain.json").read_text())
+    (job / "source/b.md").write_text(PAGE)
+    config["workflows"].append({"name": "B", "files": ["b.md"]})
+    (job / "chain.json").write_text(json.dumps(config))
+    code, out = run(job, "run")
+    assert code == 0, out
+    rows = {r["stage"]: r for r in spend_rows(job)}
+    assert (rows["w3"]["agents"], rows["w4"]["agents"]) == (2, 1)
+    assert sorted(p.name for p in (job / "out/w3/packets").glob("*.md")) == ["A-1.md", "A-2.md"]
+    assert sorted(p.name for p in (job / "out/w4/packets").glob("*.md")) == ["A.md"]
+    assert json.loads((job / "out/final/B-edits.json").read_text()) == {"edits": [], "dropped": []}
+    progress = json.loads((job / "out/progress.json").read_text())
+    assert set(progress["completed"]) == {"w1", "w2", "w3", "w4", "final"}
+
+
+def test_a_failed_reviewer_reaches_the_decider_marked_and_the_exit_is_not_0(job):
+    """B2-4: a lens that failed is not a blank review, and the chain says it ran with a failure."""
+    stub = STUB.replace('"ok": True', '"ok": not (stage == "w3" and p.stem == "A-2")') + '\nif stage == "w3": sys.exit(10)\n'
+    (job / "stub_launcher.py").write_text(stub)
+    code, out = run(job, "run")
+    assert code == 6, out
+    packet = (job / "out/w4/packets/A.md").read_text()
+    assert "# REVIEW 2\n(this reviewer failed" in packet
+    assert "# REVIEW 1\nREVIEW @@ E-A1-01 @@ ACCEPT" in packet
+    summary = (job / "out/final/SUMMARY.md").read_text()
+    assert summary.startswith("# The chain: the chain ran with 1 failed agent")
+    shutil.copytree(job / "source", job / "target")
+    assert run(job, "apply", "--target", str(job / "target"))[0] == 0
+
+
+def test_a_failed_reader_is_named_in_the_writer_packet(job):
+    """B2-4: a reader that failed must not read as 'the readers flagged nothing here'."""
+    stub = STUB.replace('"ok": True', '"ok": p.stem != "A1-2"') + '\nif stage == "w1": sys.exit(10)\n'
+    (job / "stub_launcher.py").write_text(stub)
+    code, out = run(job, "run")
+    assert code == 6, out
+    packet = (job / "out/w2/packets/A1.md").read_text()
+    assert "reader lens 2 failed" in packet
+    assert "Ask the user before you start because" in packet
+
+
+def test_a_failed_writer_is_a_note_not_a_clean_slice(job):
+    """B2-4: a writer that failed leaves a note that reaches the final report; zero edits is not 'clean'."""
+    config = json.loads((job / "chain.json").read_text())
+    (job / "source/b.md").write_text(PAGE)
+    config["workflows"].append({"name": "B", "files": ["b.md"]})
+    (job / "chain.json").write_text(json.dumps(config))
+    stub = STUB.replace('"ok": True', '"ok": p.stem != "B1"') + '\nif stage == "w2": sys.exit(10)\n'
+    (job / "stub_launcher.py").write_text(stub)
+    code, out = run(job, "run")
+    assert code == 6, out
+    notes = json.loads((job / "out/w2/edits.json").read_text())["B1"]["notes"]
+    assert any("the writer for slice B1 failed" in n for n in notes)
+    assert "the writer for slice B1 failed" in (job / "out/final/B-FINAL.md").read_text()
 
 
 def test_no_person_or_home_path_in_the_script():

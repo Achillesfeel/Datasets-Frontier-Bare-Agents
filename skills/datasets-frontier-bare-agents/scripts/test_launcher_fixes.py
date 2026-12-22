@@ -120,7 +120,7 @@ class ToolWorkerEnv(Base):
             self.check_env(json.loads(tw.run_one(STDIN_CMD, self.dir, "x", 60)["report"])["env"], extra_passed=True)
 
     def test_probe_env_allow_list(self):
-        with mock.patch.object(tw.subprocess, "run", return_value=PROBE_REPLY) as run:
+        with mock.patch.object(tw.bare, "run_tree", return_value=PROBE_REPLY) as run:
             tw.probe(STDIN_CMD, self.dir, 60)
         self.check_env(n.upper() for n in run.call_args.kwargs["env"])
 
@@ -205,7 +205,7 @@ class DoerPromptOnStdin(Base):
                          "- fix the bug")
 
     def test_prompt_not_in_argv(self):
-        with mock.patch.object(tw, "WorkerTree", wraps=tw.WorkerTree) as tree:
+        with mock.patch.object(tw.bare, "WorkerTree", wraps=tw.WorkerTree) as tree:
             tw.run_one(STDIN_CMD, self.dir, "- secret task", 60)
         self.assertNotIn("- secret task", tree.call_args.args[0])
 
