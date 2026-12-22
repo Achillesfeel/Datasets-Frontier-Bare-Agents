@@ -10,7 +10,7 @@ Start with the [short guide](../SKILL.md). Reserve spend against this job's rema
 
 ## Checking a finding
 
-Use exact quotations and fresh lines. A quote proves location only. Ask the live [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) bridge for one line or pass several requests in one batch.
+Use exact quotations and fresh lines. A quote proves location only. A summary is not evidence. Have one-shots hand back `PICK | path | line | exact words | why`, and let a script confirm every pick before a dearer model sees it. Given a live index, `run_chain.py` confirms every pick this way. Ask the live [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) bridge for one line or pass several requests in one batch.
 
 ```sh
 python -I -B "<prefetch skill>/scripts/bridge.py" "<index>" confirm "<path>" LINE "exact words"
@@ -28,6 +28,8 @@ python -I -B scripts/bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.p
 
 The batch prints one part per request. A malformed or refused request shows `REFUSED` and the rest continue. It exits 3 when the index is not live.
 
+Send the whole list in one turn. In one trial, batching reduced the judge's turns from 97 to 33 and runtime from 502 to 281 seconds. The judge cost rose from 47 to 61 cents.
+
 Use [synthesis checks](synthesis.md) for structured claims. Test any changed behaviour in an isolated copy. The checker must be independent of the proposal.
 
 ## How many at once
@@ -42,8 +44,11 @@ It gives three settings, **low**, **middle** and **upper**. Start a new plan at 
 ## Rules for every wave
 
 - **The load check.** Each launcher first starts one probe agent as the real ones start, and starts nothing (exit 12) if it loads more than 3,000 tokens (one-shots), 12,000 (doers) or 15,000 (doers with skills). The probe is a paid call, costed apart from the agents.
-- **Fan out with these launchers, not the Agent tool**, whose subagents carry the full context. If blocked, report the actual cause and preserve the completed work.
-- **Tools are granted by name**, so permission checks stay on. Never pass `--dangerously-skip-permissions`.
+- **Fan out with these launchers, not the Agent tool**, whose subagents carry the full context: about 43,000 tokens before they read the task. A one-shot starts at about 660, and a doer at about 3,900 with three tools or 8,600 with one skill. If blocked, report the actual cause and preserve the completed work.
+- **Tools are granted by name**, so permission checks stay on. Never pass `--dangerously-skip-permissions`. Give agents that run code a shell, or label their results "unrun".
+- **Check before you launch.** See what is already running and what earlier readers produced. When told to stop launching, consolidate and list the remaining gaps.
+- **Check the inputs are not empty** before you fire, because a batch can report "finished" on empty files.
+- **Keep the chat that owns a running wave open**, and start waves from a terminal, not a hidden process. An orphaned wave's shells open windows.
 - **The user's guard hooks go with every doer.** The launcher prints how many.
 - **Agents spend the user's plan**, on the login `CLAUDE_CONFIG_DIR` names. Say how many, which model and the cap before starting. After a usage limit (exit 11), rerun only the unfinished ones.
 - **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the second run has confirmed. The agents inside do not use it.
@@ -56,11 +61,16 @@ Fill in this launch card and show it with the plan.
 
 See [commands](commands.md) for every flag, output and exit code.
 
-1. **Pack.** Use Prefetch once for the batch. Count first if the size or duplicate content matters. Reuse numbered packets when they already cover the question. Cut the work into units that make sense alone, with a packet per one-shot and a throwaway project copy per doer. Compute any lookup many agents need once, by script.
+1. **Pack.** Use Prefetch once for the batch. Count first if the size or duplicate content matters. Reuse numbered packets when they already cover the question. Cut the work into units that make sense alone, with a packet per one-shot and a throwaway project copy per doer. Compute any lookup many agents need once, by script. Make each doer's copy a git worktree of one clone, so every doer shares one copy of the history. See [commands](commands.md#run-doers).
 2. **Write the prompt.** A bare agent cannot ask. Say what the material is, the steps, what a change must keep, and exactly what to hand back.
+   End each reader packet with a line that restates the task, because a reader answers the last message in a packet of chat messages. Cap the answer's length in words and keep the packet small: a one-shot that runs out of budget is paid for and saves nothing.
    For a doer, also name the files it must not touch, and when it must stop and report `BLOCKED` instead of guessing. It stops when a file it needs is missing, the task clashes with what it must not touch, or it cannot check success. Ask for a report that gives status (done, partial or `BLOCKED`), files changed, each check it ran with its last line of output, each decision it took and why, and what is left. Then you check its claims instead of trusting them.
+   If a guard hook needs a first step before any tool call (a read of the memory file, for example), start a doer's prompt with that step, as your own instruction. A doer does not obey a hook's message, and the launcher reports a doer whose every call was refused as failed. It does not add the step for you.
 3. **Fire** with the launcher for the kind, the model, `--jobs` from calibration and a budget per agent.
 4. **Check every answer by script** where one can judge. Apply it in a copy and run the test. Take a doer's `.claude` folder out of its copy before the project's own check.
+   For a checking wave, plant 1 false row in every packet and match each quote against the evidence only, never the claim. Measured 17 Dec 2026: 5 of 5 Sonnet and Opus checkers caught the plant. 3 of 4 Haiku at low effort did, and the one that missed quoted the claims back as evidence.
+   Where no script can judge a row, pair each finder with a checker agent that confirms its rows. In one run Sonnet confirmers corrected many of the Sonnet finders' rows.
+   Have each worker write one proposal file. Apply the proposal files in one pass, so parallel writers do not overwrite each other.
 
 For doers, add these prompt lines where they apply.
 
@@ -68,19 +78,49 @@ For doers, add these prompt lines where they apply.
 - Give every long command a time limit.
 - On Windows use forward slashes.
 - Run only the tests that cover your change.
+- For a reviewer in a live repository, run git read-only as `git --no-optional-locks -c safe.directory=* -C "<path>"`, and read GitHub only through `gh api` GET calls, `gh repo view`, `gh pr list` and `gh pr view`.
 
-A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefetch skill folder>`. It builds packets, fires `run_oneshot.py` branches, sends a wider packet to any that answer "not in packet", and hands back a table. Name in its brief the one launcher it may call. Its branches spend outside the doer's own cap, so approve and cap them separately.
+Read page images with many short readers holding a few images each. A reader that sees "media removed" stops and reports rather than re-reading. Stop any reader that loops on it.
+
+While agents run, keep working: re-test the results that have landed, check the agents' claims by hand, prepare the next stage and give short status lines. An idle gap costs a re-read.
+
+A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefetch skill folder>`. It builds packets, fires `run_oneshot.py` branches, sends a wider packet to any that answer "not in packet", and hands back a table. Name in its brief the one launcher it may call. Give it the full launcher command and a time limit, and tell it to do each step with one script. Its branches spend outside the doer's own cap, so approve and cap them separately.
+
+## Which model for which job
+
+Each row was measured once on a real job. Treat it as a starting point.
+
+| Use it for | Best value | Evidence |
+|---|---|---|
+| Finding the code for a report that names no file | A doer with only the Prefetch skill builds meaning packets, fires Haiku one-shots and sends a wider packet to any that answer "not in packet" | 11 of 12 placed, none wrong, five turns, about two minutes |
+| Summarising or judging folders and documents | Haiku one-shots on folder packets | Three summarised folders of 26,000 to 90,000 files in under a minute each, 0.43 dollars in all. A summary is a lead, not proof |
+| Writing tests or code from a pack of files | One strong one-shot, a script that runs its answer, a second pass with what the script found | On Fable, tests scored by 71 planted faults caught 71 of 71 for 6.32 dollars. The same job with tools and two skills caught 70 for 7.01 dollars |
+| Hunting bugs across projects | Opus or Fable one-shots write a failing test per bug, and a script runs them | 75 of 84 reported bugs reproduced. Keep only what a script reproduced |
+| Fixing known bugs at volume | Haiku doers with `Bash,Read,Write`, a code packet and a project copy each | 53 of 55 passed a hidden test and the project's full check |
+| One known bug per agent | One brief per unit, naming the exact issue, beats one big prompt | Haiku fixed all 15 for 0.06 dollars and Sonnet for 0.72 dollars |
+| Deep work: whole reviews, adversarial reviews, hard builds | Opus bare agents at high effort, run wide | Running them wide saves wall-clock time |
+| Live-testing skills or "it works" claims | Sonnet doers with the skill under test | Doers run the thing. A read-only review does not |
+| Sorting a huge pile of notes | Haiku one-shots read it in packs, a script confirms every pick, Sonnet judges the confirmed, Opus builds the script that acts | 28 MB read for about 18 dollars, 57 picks confirmed in 0.6 s |
+| A chain of one-shots across models | [`run_chain.py`](chains.md) | 54 agents in about 6 minutes for 4.92 dollars |
+
+- Use Opus and Fable to find bugs and Haiku or Sonnet to locate and fix them.
+- For synthesis that is mostly reading, prefer Sonnet.
+- Effort: medium or high for judgement. For a Haiku one-shot that only extracts or lists, use low: 30% faster and 60% cheaper, with 97% of quotes on the named line against 98% at medium.
+- Long autonomous work you hand off whole goes to a doer on Opus or Fable. Sonnet tends to stop at boundary choices and wait for direction, which runs up usage (seen in use, not measured).
+- Long work that needs continuity runs best as a normal interactive chat.
 
 ## When an agent does not come back
 
 - A timed-out agent has unknown cost. Reserve its cap until the cost is known.
 - Inspect the run's own receipts and failed stage before rerunning. Avoid browsing unrelated sessions.
+- Read its own transcript under the login's `projects/` folder. The last tool call with no result is what it waited on.
+- A doer row with `"ok": false` and "every tool call was refused" ran under a guard hook that refused each call. Read the hook's message in the `tool_result` of its transcript, give the doer the step it asks for, then rerun that folder.
 - Several agents silent at once with no command open points at a usage or rate limit.
 
 ## References
 
 - [Commands](commands.md) lists every flag, output and exit code, with examples.
-- [Skilled agents](skilled-agents.md) covers giving a doer skills, the tools each doer needs and sixteen untested example profiles.
+- [Skilled agents](skilled-agents.md) covers giving a doer skills, the tools each doer needs and sixteen example profiles.
 - [Wide waves](wide-waves.md) covers running the upper setting and merging what many doers hand back.
 - [Chains](chains.md) covers `run_chain.py`, a chain of one-shots across models with a script check between tiers and a decider at the top.
 - [Workflows](workflows.md) covers `workflow.py` jobs, recipes and the witness check.

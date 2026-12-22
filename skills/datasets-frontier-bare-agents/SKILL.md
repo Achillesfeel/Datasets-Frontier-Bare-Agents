@@ -7,9 +7,12 @@ description: "Use when someone wants independent readers, a separate worker, a m
 
 Pick the agent, limit its tools and measure the result.
 
+Cost follows turns times context: every tool call re-reads the whole conversation. So scripts fetch, cheap no-tools agents read, and a strong model is spent only where judgement is needed.
+
 ## Choose
 
 - Skip agents for one or two known reads. Script mechanical answers.
+- Pick the model from [which model for which job](references/full-guide.md#which-model-for-which-job).
 - Use `run_oneshot.py` to judge a complete [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet without tools.
 - Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools.
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
@@ -47,6 +50,8 @@ python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPRO
 Keep it under about 800,000 tokens when the model has a million-token window. Use a smaller packet when the task or context limit allows less. Numbered source code runs at about 2.4 bytes a token in the original samples. Notes and logs run at about 1.7 bytes a token. Measure your input when close to the limit.
 
 `run_oneshot.py` warns above 1.3 MB and refuses to send a packet above 2.4 MB.
+
+An agent holding a big packet should answer in one turn with no tools: any tool call re-reads it all.
 
 ## Check the result
 

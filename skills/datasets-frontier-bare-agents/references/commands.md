@@ -56,6 +56,21 @@ python -I -B scripts/calibrate.py --volume low --kind no-tools
 - Battery saver, slow cores under load and low free memory reduce the settings.
 - The script cannot see your plan's usage limit. Start low.
 
+## Choose a timeout
+
+Set `--timeout` from how long good runs of that kind really take. From 8,960 recorded runs, in seconds:
+
+| Kind and model | Half finish within | 95 in 100 within | 99 in 100 within | A sensible limit |
+|---|---:|---:|---:|---:|
+| One-shot, any model | 4 to 20 | 18 to 45 | 46 to 65 | 900 (the default) |
+| Haiku doer | 69 | 182 | 1,061 | 1,200 |
+| Sonnet doer, medium | 222 | 1,650 | 2,229 | 2,700 (the default) |
+| Sonnet doer, high | 104 | 684 | 4,253 | 4,500 |
+| Opus doer, high | 234 | 2,099 | 3,274 | 3,600 |
+| Opus doer, extra high | 1,211 | 3,464 | 5,799 | 6,000 |
+
+A limit far above these only lengthens the wait when an agent hangs: 42 recorded runs sat until a limit of 1,200 to 2,400 seconds ended them.
+
 ## Run one-shot agents
 
 One-shots get one prompt and one packet without tools. The launcher requests one turn. Check the actual receipt for provider continuations.
@@ -94,11 +109,14 @@ This cap fits up to three packets.
 - A failed row can still have a partial answer file. Check `"ok": true` first.
 - A timeout leaves the cost unknown.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
+- Measured: Haiku found 99 of 100 planted markers in packs from 0.5 to 2.3 MB of code, in 12 to 30 seconds each. Twelve of sixteen 2 MB packs of run notes were refused as too long (about 1.1 to 1.27 million tokens). Split in two, about 0.5 to 0.64 million tokens each, all 24 were read.
 - Both JSONL files append. Use a fresh `--out-dir` for each run.
 
 ## Run doers
 
 Doers have the tools you name and work in one folder each. Start with one folder and the fewest tools.
+
+Make each folder a git worktree of one clone made for the wave, so its changes show as a diff and every doer shares one copy of the history: `git -C CLONE worktree add --detach FOLDER COMMIT`, with FOLDER a full path (a relative one is taken from CLONE, not from where you stand). A full clone per agent once filled a disk: 390 copies of the same few histories, 20 GB. Once the wave is checked and its changes kept, remove each with `git -C CLONE worktree remove --force FOLDER`, then `git -C CLONE worktree prune`. `--force` also drops the folder's own `.claude/` and any uncommitted change.
 
 ```sh
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/one" --model sonnet --effort medium --tools Read,Edit,Write --budget-usd 0.60 --max-turns 40 --timeout 1200 --jobs 1 --out "WORK/live.jsonl"
