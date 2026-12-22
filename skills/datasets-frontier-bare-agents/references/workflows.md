@@ -25,7 +25,10 @@ option, or identical eligible patches, there is no judge call.
 
 ## Set up the job
 
-Place `JOB.json` beside the source directory. Use a trusted local copy of
+Place `JOB.json` beside the source directory. `workflow.py` does not search
+for [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch), so
+the job must name it in `prefetch`. The path below assumes the job directory
+sits beside a `Datasets-Frontier-Prefetch` clone. Use a trusted local copy of
 Prefetch's `scripts/job_packet.py`. This example checks plain text without
 executing generated code. Start with `src/label.txt` containing `Closed` and a newline.
 
@@ -46,7 +49,8 @@ executing generated code. Start with `src/label.txt` containing `Closed` and a n
 }
 ```
 
-- Paths are relative to the job file. Use forward slashes in `files` and
+- `root`, `output` and `prefetch` are relative to the job file, or absolute.
+  Use forward slashes in `files` and
   `editable`, both relative to `root`. Each entry must already exist. The runner
   edits only listed lines. Use a non-empty placeholder for a new draft.
 - `editable` defaults to `files`. List trusted reference files and tests in
@@ -56,6 +60,7 @@ executing generated code. Start with `src/label.txt` containing `Closed` and a n
   no reverse patch.
 - `check` is a trusted argument list, run without a shell in each candidate's
   copy of the listed files. Use a program on PATH or a path relative to the job.
+  Write `python3` if `python` is not on PATH.
   **Other arguments are passed literally**. Relative paths inside those arguments
   resolve in the candidate copy. Use an absolute path for external checker scripts.
   Exit zero means pass. `check_timeout` defaults to 60 seconds per local check.
@@ -75,7 +80,8 @@ to publish, apply or deploy in a job.
 
 ## Plan first
 
-Run these commands from the Bare Agents scripts directory and substitute the
+Run these commands from the Bare Agents scripts directory,
+`skills/datasets-frontier-bare-agents/scripts`, and substitute the
 job path. Planning validates the configuration and paths. It runs no checker,
 packet builder or model, and writes no files.
 
@@ -154,6 +160,8 @@ handle all errors explicitly. Reserve exit 1 exclusively for a verified match.
 | Other | Inconclusive or failed check | Stop. |
 
 ## Inspect the result
+
+The paths below are inside the job's `output` directory.
 
 - Prefetch writes one numbered `input/packet.md`, `input/src/` and a SHA-256
   manifest. The runner verifies the packet and originals before use. Prefetch

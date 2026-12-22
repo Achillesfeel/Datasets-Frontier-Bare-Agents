@@ -14,7 +14,7 @@
 | `apply` | No model cost, needs separate approval to edit the target | Exit 0 and every edit marked `applied` in `final/APPLY.md` |
 
 - `run` sends the listed files and rules to the models.
-- `output/src` is a copied snapshot, not a sandbox.
+- The `src` folder inside the output folder is a copied snapshot, not a sandbox.
 
 ## Start with one file
 
@@ -41,7 +41,7 @@ Create a job folder outside the skill.
 }
 ```
 
-Run commands from the installed skill folder. Replace `JOB` with the job folder path. Use `python3` on Linux.
+Run commands from the Bare Agents skill folder, in a clone or an installed copy. Replace `JOB` with the full path to the job folder. Use `python3` on Linux.
 
 **1. Plan for free**
 
@@ -123,16 +123,21 @@ The syntax is `run_chain.py {dry,run,apply} CONFIG [w1|w2|w3|w4]`. The stage def
 
 By default, the script checks the snapshot. It accepts words on the named line, within three lines or in exactly one place in the file.
 
-The optional bridge checks the named line in a live prefetch index. Relative paths must match `source_root`. Test a known line first, without starting an agent.
+The optional bridge checks a window of up to three lines either side of the named line in a live [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) index. The chain does not search for Prefetch, so give both paths yourself.
+
+- Replace `BRIDGE` with the full path to Prefetch's `bridge.py`. In a clone that is `skills/datasets-frontier-prefetch/scripts/bridge.py`.
+- Replace `INDEX` with the live index folder that Prefetch holds open for `JOB/source`. It must hold the files at the same relative paths as `source_root`.
+
+Test a known line first, without starting an agent.
 
 ```sh
 python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the status label"
 ```
 
-- Continue only if the output starts with `CONFIRMED`.
-- Add `--live-index "INDEX" --bridge "BRIDGE"` to a run from `w1`. Later stages do not use it.
+- Continue only if the output starts with `CONFIRMED`. For an exact line, look for `on that exact line`. A same-size edit with an unchanged modification time can leave the holder out of date. Check the file on disk if in doubt.
+- Add `--live-index "INDEX" --bridge "BRIDGE"` to a run from `w1`. Later stages do not use it. The two options go together, and both paths must exist.
 - Trust the bridge code first. It runs with your permissions.
-- A dead index can stop the run after reader spending.
+- A dead index can stop the run with exit 5 after reader spending.
 
 ## Handle failures and retries
 
@@ -147,7 +152,7 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 
 - Read `STOPPED.md` and the stage's `launch.log`. The chain does not retry stages itself.
 - Reconcile any `in_flight` entry in `progress.json` with `spend.jsonl` before retrying.
-- Get fresh spending approval, then rerun the failed stage and everything after it.
+- Check that the remaining approval covers the retry, then rerun the failed stage and everything after it.
 
 ```sh
 python -I -B scripts/run_chain.py run "JOB/chain.json" w3 --cap-usd 1.70

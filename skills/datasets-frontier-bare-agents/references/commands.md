@@ -1,6 +1,6 @@
 # Commands
 
-- Run Bare Agents commands from its installed skill folder.
+- Run Bare Agents commands from its skill folder. In a clone that is `skills/datasets-frontier-bare-agents`. An installed copy has the same layout.
 - Use `python` on Windows. Use `python3` on Linux if `python` is unavailable.
 - Replace `WORK` with the full path to a fresh job folder outside the project and skill folders.
 - Replace `PROJECT` with the full project path. Quote paths that contain spaces.
@@ -11,11 +11,12 @@
 | Step | Starts Claude | Authority |
 |---|---|---|
 | `calibrate.py`, `synthesis_check.py` | No | Free |
-| `run_oneshot.py --plan`, `workflow.py plan` | No | Free |
+| `run_oneshot.py --plan`, `workflow.py plan`, `run_chain.py dry` | No | Free |
 | Prefetch packet building, `questions.py pack` and `check` | No | Free |
 | `run_oneshot.py` without `--plan` | Yes, a probe then agents | Confirm the approved ceiling |
 | `run_tool_worker.py` | Yes, possible skill discovery, a probe then agents | Check spend, tools and folders against approval |
-| `workflow.py` with `--execute` | Yes | Check the scope and total ceiling |
+| `workflow.py run` with `--execute` and `--cap-usd` | Yes | Check the scope and total ceiling |
+| `run_chain.py run` | Yes | Check the data, models, agent count and ceiling. See [chains](chains.md) |
 
 - `run_tool_worker.py` has no `--plan` or `--cap-usd`. It prints a plan line, then starts.
 - Budgets are CLI limits, not a final bill. Check reported usage separately.
@@ -38,7 +39,7 @@ For multi-stage jobs, build `JOB.json` from the [examples](../examples/README.md
 python -I -B scripts/workflow.py plan "WORK/JOB.json"
 ```
 
-- Execution also needs `--execute` and a sufficient `--cap-usd`.
+- Execution uses `run` in place of `plan`. It also needs `--execute` and a `--cap-usd` at or above the planned `ceiling_usd`.
 - The total covers writers, model checks, possible retries and one load probe per batch.
 
 ## Choose a width
@@ -179,20 +180,20 @@ python -I -B scripts/synthesis_check.py "WORK/FINDERS.json" "WORK/SYNTHESIS.json
 - It never opens cited files. Read each claim against its source.
 - Exit 0 means the fields agree, 1 means findings and 2 means an input error.
 - See [synthesis](synthesis.md) for the row format.
-- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to request several live lines at once.
+- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to request several live lines at once. See [checking a finding](full-guide.md#checking-a-finding) for the command.
 
 ## Grouped questions
 
 Group short, independent questions about one project. Keep different permissions, unrelated clients and conflicting tasks apart. Use one question per reader when you need independent judgement.
 
-Run these two free commands from the Prefetch skill folder. Check every packet row before you continue.
+Run these two free commands from the [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) skill folder, `skills/datasets-frontier-prefetch` in its clone. Check every packet row before you continue.
 
 ```sh
 python -I -B scripts/meaning_packet.py --root "PROJECT/src" --reports-dir "WORK/reports" --out-dir "WORK/packets" --keywords-only --code-first --max-bytes 8000 --wide-bytes 24000
 python -I -B scripts/questions.py pack "WORK/packets" "WORK/job" --size 4
 ```
 
-Run the free plan from the Bare Agents folder. This cap fits up to six readers.
+Run the free plan from the Bare Agents skill folder. This cap fits up to six readers.
 
 ```sh
 python -I -B scripts/run_oneshot.py --prompt-file "WORK/job/steps.txt" --packets-dir "WORK/job/in" --out-dir "WORK/job/out" --model claude-opus-5-6 --effort low --jobs 4 --budget-usd 0.70 --cap-usd 4.25 --plan
@@ -236,5 +237,5 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 - Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
 - Every rerun starts another paid probe and needs room in the approved budget.
 - `calibrate.py` exits 0, or 2 for a bad option.
-- `bridge_batch.py` exits 0 when every request has an answer, 2 for bad input and 3 when the index is not live.
+- `bridge_batch.py` exits 0 after processing the list, even if individual rows say `REFUSED`. Check every row. Exit 2 means invalid arguments or a bad request file. Exit 3 means the index is offline.
 - `run_chain.py` has separate exit codes. See [chains](chains.md).

@@ -7,7 +7,7 @@
 
 **Give Claude a bounded job. Get a proposal you can test and undo.**
 
-Start with a free plan. Use one reader for a complete packet, an isolated worker to edit files or several competing writers when the approach is uncertain. Keep your own checker in charge of what passes.
+Start with a free plan. Use one reader for a complete packet, a worker in its own job copy to edit files or several competing writers when the approach is uncertain. Keep your own checker in charge of what passes.
 
 [Try the free plan](#try-the-free-plan) · [Choose a workflow](#choose-a-workflow) · [Review benchmark](benchmarks/README.md) · [Get Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch)
 
@@ -25,11 +25,13 @@ python -I -B skills/datasets-frontier-bare-agents/examples/prepare.py paging dem
 python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py plan demo/JOB.json
 ```
 
-The plan should show a **US$3.70 ceiling** for this example, including conditional stages and probes. It makes no paid calls. If installed separately, pass `--prefetch PATH/TO/job_packet.py` when preparing the job.
+The plan prints JSON. Check for `"ceiling_usd": 3.7`, a **US$3.70 ceiling** for this example, including conditional stages and probes. Planning makes no paid calls and writes no files. Stop here unless you have approval to spend.
+
+`prepare.py` creates `demo/` in the current directory and finds Prefetch in the sibling clone. For any other layout, pass `--prefetch PATH/TO/job_packet.py` when preparing the job. [How it finds Prefetch](skills/datasets-frontier-bare-agents/examples/README.md#prepare-and-plan-for-free)
 
 ### What a real run did
 
-Two Haiku writers proposed the same fix. Two reviewers checked it, then two challengers supplied new inputs. Both matched the local reference. The runner skipped the tie-breaker, rechecked the result and wrote a patch. Applying it to a fresh copy passed the page checks. Reversing the patch restored the original bytes.
+One reader briefed two Haiku writers, and they proposed the same fix. Two reviewers checked it, then two challengers supplied new inputs. Both matched the local reference. The runner skipped the tie-breaker, rechecked the result and wrote a patch. Applying it to a fresh copy passed the page checks. Reversing the patch restored the original bytes.
 
 The run used seven workers and four probes. The ceiling is a planning limit. Actual cost varies. [See both examples and the execution command](skills/datasets-frontier-bare-agents/examples/README.md)
 
@@ -70,6 +72,8 @@ Execution needs Claude Code, an authorised account and a spending limit. Use tru
 ```text
 /plugin install datasets-frontier-bare-agents --marketplace Achillesfeel/Datasets-Frontier-Bare-Agents
 ```
+
+This marketplace also lists `datasets-frontier-prefetch`. Install each plugin once. If Prefetch is already installed from [its own repository](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch), keep that copy.
 
 Already using the earlier marketplace? Switch from the earlier `bare-agents` plugin to `datasets-frontier-bare-agents`. Keep only one enabled copy. The Python commands and job format are unchanged. Check the reported version in a fresh session. The active skill is `datasets-frontier-bare-agents:datasets-frontier-bare-agents`. You can also use the scripts directly from a checkout.
 

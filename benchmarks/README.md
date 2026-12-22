@@ -1,8 +1,10 @@
 # Paired review fixtures v1
 
-Eight original synthetic tasks. Each module implements solve(data) using Python 3 and the standard library. The simple reference favours clarity over speed.
+From the repository root, change into `benchmarks/`. Both commands below run offline with Python 3.10 or later. Use `python3` if needed.
 
-Run `python -I -B verify.py` here. It checks the local file digest before executing the 24 modules. For each task all three must agree on the smoke input. The reference and the correct proposal must match the expected result on the witness. The faulty proposal must produce the recorded different result.
+The benchmark covers eight original synthetic tasks. Each module implements solve(data) using Python 3 and the standard library. The simple reference favours clarity over speed.
+
+Run `python -I -B verify.py` here. A successful run ends with `8 pairs checked`. It checks the local file digest before executing the 24 modules. For each task all three must agree on the smoke input. The reference and the correct proposal must match the expected result on the witness. The faulty proposal must produce the recorded different result.
 
 For a blind trial, show the request, reference, one neutrally labelled proposal and the shared smoke input. Keep the other proposal, answer labels, witness and expected outputs hidden. Compare each review method on the same proposals in independent sessions. Score a correct rejection using any valid failing example verified against the reference. Record mistaken rejections separately.
 
@@ -10,7 +12,7 @@ These examples, inputs and verification code are original synthetic material rel
 
 ## Recount the live comparison
 
-Run `python -I -B score.py` here for the observed totals. No model calls are required. [The recorded outcomes](review-counts.json) have one row for each of 288 assignments. H, S and O identify Haiku 5.5, Sonnet 5.5 and Opus 5.6. All used medium effort. Each model received each of the 16 proposals three times under each role.
+Run `python -I -B score.py` here for the observed totals. Expect two rows, `review` and `challenge`. Both rejected 68 of 72 faulty proposals. Only the challenge row includes the count of exact counterexamples. [The recorded outcomes](review-counts.json) have one row for each of 288 assignments. H, S and O identify Haiku 5.5, Sonnet 5.5 and Opus 5.6. All used medium effort. Each model received each of the 16 proposals three times under each role.
 
 - Both roles saw the same brief, reference and proposed source plus the passing smoke input. They had no tools. The challenger also had to supply an input and its predicted result for both implementations.
 - A correct rejection in the challenge column had a real mismatch, the right expected and observed values, and a matching code citation. A script reran each supplied input on trusted implementations. A quotation alone was insufficient.
