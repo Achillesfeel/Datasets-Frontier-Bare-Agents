@@ -1,6 +1,6 @@
 ---
 name: datasets-frontier-bare-agents
-description: "Use when someone wants independent readers, a separate worker, a model chain, or a patch drafted, reviewed, challenged or chosen from several attempts. Covers choosing what to run, tool limits, cost planning and checking results. Skip it for small lookups, mechanical edits or a passing mention of agents."
+description: "Scripts that launch paid, separate model runs. Use when someone asks for subagents, parallel or independent readers or reviewers, a second opinion from another model, a delegated worker that edits and tests, a model chain, or a patch drafted, reviewed, challenged or chosen from several attempts by separate model runs. Skip it for small lookups, mechanical edits, an ordinary code change you can make and test yourself, or a passing mention of agents."
 ---
 
 # Bare Agents
@@ -14,7 +14,7 @@ Cost follows turns times context: every tool call re-reads the whole conversatio
 - Skip agents for one or two known reads. Script mechanical answers.
 - Pick the model from [which model for which job](references/full-guide.md#which-model-for-which-job).
 - Use `run_oneshot.py` to judge a complete [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet without tools.
-- Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools.
+- Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools. To patch known text files, use `workflow.py` instead.
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
 - Use `workflow.py` to propose a locally checked patch to known text files. See the [examples](examples/README.md).
 
@@ -59,7 +59,7 @@ python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPRO
 
 Keep it under about 800,000 tokens when the model has a million-token window. Use a smaller packet when the task or context limit allows less. Numbered source code runs at about 2.4 bytes a token in the original samples. Notes and logs run at about 1.7 bytes a token. Measure your input when close to the limit.
 
-`run_oneshot.py` warns above 1.3 MB and refuses to send a packet above 2.4 MB.
+`run_oneshot.py` warns above 1.3 MB and refuses to send a packet above 2.4 MB. These limits count bytes, not tokens. A packet the script accepts can still be too big: notes and logs reach 800,000 tokens at about 1.36 MB, and numbered code at about 1.9 MB. For notes and logs, treat the warning as the limit.
 
 An agent holding a big packet should answer in one turn with no tools: any tool call re-reads it all.
 
@@ -68,7 +68,7 @@ An agent holding a big packet should answer in one turn with no tools: any tool 
 - Stop at a failed stage. Read its error before spending again.
 - Take cost from receipts. If missing, write "unknown" and reserve the full cap.
 - Match quotes to the live source, then test behaviour.
-- Run [`scripts/synthesis_check.py`](references/synthesis.md) on structured claims. The claim's words are not read. Resolve conflicting values using the rule `re-read that line; the source wins`.
+- Run [`scripts/synthesis_check.py`](references/synthesis.md) on structured claims. The script does not read the claim's words, so a pass does not prove the wording. When two values conflict, re-read the source line. The source wins.
 - Run only trusted checkers. A copy is not a sandbox, so isolate generated code from credentials, private data and external access.
 - Workflows write proposals to a new folder. Get the user's approval before applying `selected.patch`.
 

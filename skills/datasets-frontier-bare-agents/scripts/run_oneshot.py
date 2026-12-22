@@ -21,6 +21,8 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
+import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -137,7 +139,8 @@ def recover_contract(text: str, packet: str) -> tuple[dict, list[str]] | None:
 def names_file(packet: str, cited: str) -> bool:
     """True when the packet holds the cited path as a whole, not as a piece of a longer word or path. A leading
     ./ or a diff's a/ or b/ in the packet is allowed, and so is a full stop that ends a sentence."""
-    return re.search(r"(?<![\w./\\-])(?:\./|[ab]/)?" + re.escape(cited.strip()) + r"(?![\w/\\-]|\.\w)", packet) is not None
+    packet, cited = (unicodedata.normalize("NFC", s) for s in (packet, cited.strip()))   # macOS listings decompose accents
+    return re.search(r"(?<![\w./\\-])(?:\./|[ab]/)?" + re.escape(cited) + r"(?![\w/\\-]|\.\w)", packet) is not None
 
 
 def check_contract(obj: dict | None, packet: str, warnings: list[str]) -> list[str]:
@@ -151,6 +154,8 @@ def check_contract(obj: dict | None, packet: str, warnings: list[str]) -> list[s
     for field, kind in FIELD_TYPES.items():
         if field in obj and not isinstance(obj[field], kind):
             errors.append(f"field '{field}' must be a {'string' if kind is str else 'list'}, got {type(obj[field]).__name__}")
+    if obj.get("status") == "complete" and isinstance(obj.get("answer"), str) and not obj["answer"].strip():
+        errors.append("answer must be a nonblank string")
     required = {
         "evidence": ("file", "claim"),
         "proposed_edits": ("file", "rationale"),
@@ -262,13 +267,33 @@ def packet_list(packet: list[str] | None, packets_dir: str | None, glob: str, ou
     def output_name(p: Path) -> bool:
         return p.name.endswith((".answer.md", ".recovered.json")) or p.name in logs
 
-    found = sorted(p for p in Path(packets_dir).glob(glob) if p.is_file())
+    def mac_junk(p: Path) -> bool:   # Finder's .DS_Store, and the AppleDouble ._NAME macOS writes on FAT, exFAT and SMB volumes
+        if p.name == ".DS_Store":
+            return True
+        if not p.name.startswith("._"):
+            return False
+        try:
+            with p.open("rb") as f:
+                return f.read(4) == b"\x00\x05\x16\x07"
+        except OSError:
+            return False
+
+    found = sorted(p for p in Path(packets_dir).glob(glob) if p.is_file() and not mac_junk(p))
     sources = [p for p in found if not output_name(p)]
     if not sources:
         return found
     out = (Path(out_dir) if out_dir else sources[0].parent / "answers").resolve()
+
+    def in_out(folder: Path) -> bool:
+        if folder.resolve() == out:
+            return True
+        try:   # macOS keeps the case and Unicode form that was typed: ask the file system whether it is the same folder
+            return folder.samefile(out)
+        except (OSError, ValueError):   # the out dir does not exist yet, so nothing can be in it
+            return False
+
     return [p for p in found if not (output_name(p) and (
-        p.parent.resolve() == out or all((p.parent / log).is_file() for log in logs)))]
+        in_out(p.parent) or all((p.parent / log).is_file() for log in logs)))]
 
 
 def is_utf16(path: Path) -> bool:
@@ -283,13 +308,17 @@ def answer_names(packets: list[Path]) -> dict[Path, str]:
     overwrite each other, so those get their folder's name in front; any name still taken gets a number."""
     stems = [p.stem for p in packets]
     names, taken = {}, set()
+
+    def key(name: str) -> str:   # macOS holds names that differ only by case or by composed/decomposed form as one file
+        return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
     for p in packets:
         base = p.stem if stems.count(p.stem) == 1 else f"{p.parent.name}-{p.stem}"
         name, n = base, 1
-        while name.lower() in taken:
+        while key(name) in taken:
             n += 1
             name = f"{base}-{n}"
-        taken.add(name.lower())
+        taken.add(key(name))
         names[p] = name + ".answer.md"
     return names
 
@@ -322,6 +351,10 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         if is_utf16(packet):
             return row | {"error": "not sent: packet is UTF-16; save it as UTF-8", "cost_usd": 0, "cost_known": True}
         body = packet.read_text(encoding="utf-8-sig", errors="replace")
+        bad = body.count("\ufffd") and body.count("\ufffd") - packet.read_bytes().count("\ufffd".encode("utf-8"))
+        if bad:   # still sent, as before, but never silently; a U+FFFD the file really holds is not counted
+            row["warnings"] = [f"packet is not valid UTF-8: {bad} byte sequence(s) were replaced with U+FFFD before sending; "
+                               "save it as UTF-8 and rerun"]
         if not body.strip() or not steps.strip():
             return row | {"error": "not sent: empty prompt or packet", "cost_usd": 0, "cost_known": True}
         prompt = build_prompt(steps, body, contract)
@@ -336,35 +369,42 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         proc = bare.run_tree(cmd, input=prompt, timeout=timeout, env=env, cwd=out.parent)
     except subprocess.TimeoutExpired:
         return row | {"error": f"timed out after {timeout}s", "seconds": round(time.time() - start, 1)}
+    except OSError as exc:   # claude is missing or not runnable, or no descriptors are left
+        return row | {"error": f"cannot run claude: {exc}", "seconds": round(time.time() - start, 1)}
     models = []
     text, result = read_stream(proc.stdout or "", models)
     row.update(receipt(result or {}, models))
     row["seconds"] = round(time.time() - start, 1)
     write_error = None
-    if text:
+    synthetic = bool(models) and all(m == "<synthetic>" for m in models)   # the CLI's own message, not a model's answer
+    cli_text = synthetic or bool(result and result.get("is_error") and text == result.get("result"))   # an error sentence: it belongs in the row's error only
+    if text and not cli_text:
         try:
-            out.write_text(text, encoding="utf-8", newline="\n")
+            with out.open("w", encoding="utf-8", newline="\n") as f:   # Path.write_text takes newline= only from 3.10
+                f.write(text)
             row["answer_bytes"] = len(text.encode("utf-8"))
         except OSError as exc:   # the agent is already paid for: keep its row
             write_error = f"cannot write the answer {out}: {exc}"
+    def noted(error: str) -> str:   # a failed write must show on every error return, not only the last
+        return f"{error}; {write_error}" if write_error else error
+
     if result is None:
         detail = (proc.stderr.strip() or proc.stdout.strip())[-300:]
-        return row | {"error": f"no result (exit {proc.returncode}): {detail}", "limit_hit": bare.limit_hit(proc.stderr, proc.stdout)}
+        return row | {"error": noted(f"no result (exit {proc.returncode}): {detail}"), "limit_hit": bare.limit_hit(proc.stderr, proc.stdout)}
     usage = result.get("usage") or {}
     row |= {"input_tokens": tokens_in(result), "output_tokens": int(usage.get("output_tokens") or 0),
             "turns": result.get("num_turns"),
             "stop": result.get("stop_reason") or result.get("subtype")}
-    synthetic = bool(models) and all(m == "<synthetic>" for m in models)   # the CLI's own message, not a model's answer
     failed = result.get("is_error") or synthetic
     if not failed and (incomplete(result) or proc.returncode):
-        return row | {"error": f"incomplete answer ({row['stop']}, exit {proc.returncode})"}
+        return row | {"error": noted(f"incomplete answer ({row['stop']}, exit {proc.returncode})")}
     if failed or not text.strip():
         detail = str(failed and (result.get("result") or (text if synthetic else ""))
                      or result.get("is_error") and result.get("subtype") or "empty answer")[:300]
         if "too long" in detail.lower():
             detail = (f"too long for one agent at {row['prompt_bytes'] / 1e6:.2f} MB: split this packet in two. Notes, tables and logs "
                       "hold more tokens in each byte than source code does. | " + detail)[:400]
-        return row | {"error": detail, "limit_hit": bool(LIMIT_PATTERN.search(detail))}
+        return row | {"error": noted(detail), "limit_hit": bool(LIMIT_PATTERN.search(detail))}
     if write_error:
         return row | {"error": write_error}
     if contract:
@@ -377,7 +417,8 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         if found:   # never repaired silently: kept beside the answer, and accepted only with --accept-embedded-json
             saved = recovered_path(out)
             try:
-                saved.write_text(json.dumps(found[0], ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+                with saved.open("w", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(found[0], ensure_ascii=False, indent=2) + "\n")
             except OSError as exc:
                 return row | {"error": "; ".join(errors + [f"cannot write the recovered answer {saved}: {exc}"])}
             warnings += found[1]
@@ -523,22 +564,36 @@ def summarise(a, rows, total, say):
 def launch(a, packets, steps, jobs, ceiling):
     executable = shutil.which("claude")
     if executable is None:
-        print("run_oneshot: the claude CLI is not on PATH", file=sys.stderr)
+        print("run_oneshot: the claude CLI is not on PATH (a shell alias or function does not count, and cron, launchd and GUI apps "
+              "start with a shorter PATH than your terminal: add the folder that holds claude, such as ~/.local/bin or "
+              "~/.claude/local, to PATH)", file=sys.stderr)
         return 5
 
-    big = [p.name for p in packets if p.stat().st_size + len(steps) > WARN_BYTES]
+    try:
+        big = [p.name for p in packets if p.stat().st_size + len(steps) > WARN_BYTES]
+    except OSError as exc:
+        print(f"run_oneshot: cannot read a packet: {exc}", file=sys.stderr)
+        return 2
     if big:
         print(f"run_oneshot: {len(big)} packet(s) are over {WARN_BYTES / 1e6:.1f} MB ({', '.join(big[:4])}{'...' if len(big) > 4 else ''}): "
               "source code this size fits, but notes, tables and logs may be refused as too long; halve those if they are", file=sys.stderr, flush=True)
     out_dir = Path(a.out_dir) if a.out_dir else packets[0].parent / "answers"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"run_oneshot: cannot use {out_dir}: {exc}", file=sys.stderr)
+        return 2
     names = answer_names(packets)
     env = bare.worker_env(a.pass_env)
     env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(a.max_output_tokens)
     cmd = oneshot_cmd(a.model, a.budget_usd, a.effort, CONTRACT_SYSTEM if a.contract else DEFAULT_SYSTEM)
     if cmd[0] == "claude":
         cmd[0] = executable  # Windows also resolves .cmd shims through PATHEXT.
-    say = lambda text: print(f"run_oneshot: {text}", file=sys.stderr, flush=True)  # noqa: E731
+    def say(text: str) -> None:
+        try:
+            print(f"run_oneshot: {text}", file=sys.stderr, flush=True)
+        except (OSError, ValueError):   # stderr is closed (piped to head): a lost progress line must not cancel the packets
+            pass
     say(f"plan: {len(packets)} agent(s), model {a.model}, effort {a.effort or 'not set'}, no tools, {jobs} at a time, "
         f"up to ${a.budget_usd:g} each plus a ${bare.ONESHOT_PROBE_USD:g} probe (${ceiling:g} in all), answers in {out_dir}")
 
@@ -548,11 +603,14 @@ def launch(a, packets, steps, jobs, ceiling):
         return code
 
     results, lock, stop = out_dir / "results.jsonl", threading.Lock(), threading.Event()
+    # results.jsonl is only ever appended to: the id tells this run's rows from an earlier run's
+    run_id = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:8]}"
     rows: list[dict] = []
     skipped: list[str] = []
     inputs = {p.resolve() for p in packets}
 
     def record(row: dict) -> None:   # call with the lock held
+        row["run_id"] = run_id
         rows.append(row)
         try:
             with results.open("a", encoding="utf-8") as f:
@@ -568,7 +626,7 @@ def launch(a, packets, steps, jobs, ceiling):
         problem = "usage limit" if limited else ""
         try:   # an earlier run's files must not pass for this run's answer
             for old in (out, recovered_path(out)):
-                if old.resolve() not in inputs:   # never delete a packet of this run
+                if not limited and old.resolve() not in inputs:   # never delete a packet of this run, or the answer of a packet not started
                     old.unlink(missing_ok=True)
         except OSError as exc:
             problem += ("; " if problem else "") + f"cannot clear the earlier answer: {exc}"
@@ -591,6 +649,8 @@ def launch(a, packets, steps, jobs, ceiling):
             stop.set()
         with lock:
             record(row)
+        if row.get("warnings"):
+            say(f"{packet.name}: WARNING {'; '.join(row['warnings'])}")
         cost = f"${row['cost_usd']:.6f}" if row.get("cost_usd") is not None else "cost unknown"
         say(f"{packet.name}: " + (f"done in {row['seconds']:.0f}s, in {row['input_tokens']:,} tok, out "
                                   f"{row['output_tokens']:,} tok, {cost}" if row["ok"]

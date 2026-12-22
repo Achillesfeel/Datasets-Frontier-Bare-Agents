@@ -249,6 +249,7 @@ def test_f033_bridge_exception_is_not_confirmed(tmp_path):
     bridge.write_text(BRIDGE, encoding="utf-8")
     chain = run_chain.Chain.__new__(run_chain.Chain)
     chain.args = SimpleNamespace(bridge=str(bridge), live_index=str(tmp_path))
+    chain.bridge_failures = []
     words = "some words copied from the line"
 
     # One process a pick: the failing pick is not confirmed, the next one is.

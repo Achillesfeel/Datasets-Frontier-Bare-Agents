@@ -116,7 +116,7 @@ def main(argv=None):
         finders, synthesis = read(args.finders), read(args.synthesis)
         findings = check(finders, synthesis)
     except (OSError, ValueError, RecursionError) as exc:
-        parser.error(ascii(str(exc)))
+        parser.error(short(exc, 600))
     for finding in findings:
         print(finding)
     if not findings:

@@ -21,6 +21,7 @@ def test_f019_removed_file_is_reported_as_changed(tmp_path):
     }
     for name, script in scripts.items():
         job = SimpleNamespace(
+            root=tmp_path,
             output=tmp_path.resolve(),
             check=[sys.executable, "-c", script],
             witness=None,
@@ -79,6 +80,7 @@ def test_f023_check_keeps_profile_and_cache_locations(tmp_path, monkeypatch):
         monkeypatch.setenv(name, "dummy-secret")
     code = "import json, os; print(json.dumps(dict(os.environ)))"
     job = SimpleNamespace(
+        root=tmp_path,
         output=root / "out",
         check=[sys.executable, "-I", "-c", code],
         witness=None,

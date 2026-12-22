@@ -3,6 +3,7 @@
 The fake holder and fake bridge come from test_chain_bridge.py. No model is called and nothing is spent.
 Run with: python -m pytest -q test_bridge_batch.py
 """
+import re
 import json
 import os
 import subprocess
@@ -89,7 +90,8 @@ def test_a_bridge_that_cannot_be_loaded_gives_the_same_answers_one_process_each(
     assert len((tmp_path / "bridge.log").read_text(encoding="utf-8").splitlines()) == 4
     code, in_process, err = batch(tmp_path, bridges(tmp_path)[0], REQUESTS[:4])
     assert code == 0, in_process + err
-    assert by_process == in_process
+    token = re.compile(r"(?m)^(## Request \d+: \w+) \[[0-9a-f]{32}\]$")        # each run has its own token
+    assert token.sub(r"\1", by_process) == token.sub(r"\1", in_process)
 
 
 def test_a_single_request_object_is_a_batch_of_one(tmp_path, holder):

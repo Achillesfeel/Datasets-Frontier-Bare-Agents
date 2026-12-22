@@ -49,6 +49,8 @@ The pick check: by default the script looks for the pick's words on its line (or
 With --live-index and --bridge, each pick goes to `bridge.py INDEX confirm PATH LINE "words"` instead; the live
 directory must hold the source root's files at the same relative paths. The bridge's `call` is imported once and
 every pick asked in this process; a bridge that cannot be imported safely runs as one process a pick.
+A pick the bridge fails on (the holder refuses, the bridge crashes, or a bridge process takes over 120 s) is dropped
+and counted with its reason in the summary and in w1/bridge_failures.json; the run goes on.
 
 Exit codes: 0 done; 1 apply left one or more edits out; 2 bad usage or config; 3 over the cap, nothing started;
 4 no successful answers, failed launcher or incomplete deciders; 5 the live index is not live;
@@ -175,7 +177,8 @@ class Stop(Exception):
 
 def put(p, t):
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(t, encoding="utf-8", newline="\n")
+    with open(p, "w", encoding="utf-8", newline="\n") as f:  # Path.write_text has no newline= before Python 3.10
+        f.write(t)
 
 
 def swap(p, data):
@@ -388,6 +391,7 @@ class Chain:
         self.stat = []
         self.spend = []
         self.successful_stems = {}
+        self.bridge_failures = []
 
     def files_of(self, entries):
         out = []
@@ -682,17 +686,30 @@ class Chain:
         except SystemExit as exc:
             if exc.code == 3:
                 raise Stop(5, f"the live index {self.args.live_index} is not live: {said.getvalue().strip()[:300]}")
-            return False
-        except Exception:  # noqa: BLE001  a bridge process would exit 1 here: the pick is not confirmed
-            return False
+            why = "the holder refused (exit 4)" if exc.code == 4 else f"the bridge failed (exit {exc.code})"
+            return self.bridge_fails(rel, n, words, why, said.getvalue())
+        except Exception as exc:  # noqa: BLE001  a bridge process would exit 1 here: the pick is dropped and counted
+            return self.bridge_fails(rel, n, words, f"the bridge failed ({type(exc).__name__})", str(exc))
         return bool(isinstance(out, dict) and out.get("confirmed"))
+
+    def bridge_fails(self, rel, n, words, reason, detail=""):
+        """The bridge gave no verdict on this pick: it is dropped and counted with its reason, and the run goes on."""
+        self.bridge_failures.append({"path": rel, "line": n, "words": words, "reason": reason,
+                                     "detail": detail.strip()[-300:]})
+        return False
 
     def confirm_by_process(self, rel, n, words):
         cmd = [sys.executable, "-I", "-B", str(self.args.bridge), str(self.args.live_index), "confirm", rel, str(n), words]
-        r = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+        except subprocess.TimeoutExpired:
+            return self.bridge_fails(rel, n, words, "the bridge timed out (120 s)")
         out = r.stdout.decode("utf-8", "replace")
         if r.returncode == 3:
             raise Stop(5, f"the live index {self.args.live_index} is not live: {out.strip()[:300]}")
+        if r.returncode and not out.lstrip().startswith("NOT CONFIRMED"):
+            why = "the holder refused (exit 4)" if r.returncode == 4 else f"the bridge failed (exit {r.returncode})"
+            return self.bridge_fails(rel, n, words, why, out.strip() or r.stderr.decode("utf-8", "replace"))
         return r.returncode == 0 and out.lstrip().startswith("CONFIRMED")
 
     # -- the edit check
@@ -793,6 +810,12 @@ class Chain:
             how = "by bridge.py on the live index, " + (
                 "in this process" if getattr(self, "_bridge", None) is not None else "one process a pick")
         self.stat.append(f"    picks: {raw} handed back, {raw - bad} confirmed on their line, {bad} thrown out ({how})")
+        if self.bridge_failures:
+            dump(self.out / "w1/bridge_failures.json", self.bridge_failures)
+            reasons = [f["reason"] for f in self.bridge_failures]
+            tally = ", ".join(f"{reasons.count(r)} {r}" for r in dict.fromkeys(reasons))
+            self.stat.append(f"    of those thrown out, {len(reasons)} dropped because the bridge failed on the pick: {tally} "
+                             f"(listed in w1/bridge_failures.json)")
 
     def w2(self):
         picks = self.load("w1/picks.json")
@@ -974,8 +997,12 @@ class Chain:
                 if not f.is_file():
                     rep.append(f"NOT APPLIED  {e['id']}  {e['path']}: the file is not in the target")
                     continue
-                data = f.read_bytes()
-                raw = data.decode("utf-8")
+                try:
+                    data = f.read_bytes()
+                    raw = data.decode("utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    rep.append(f"NOT APPLIED  {e['id']}  {e['path']}: cannot read the file as UTF-8 text: {exc}")
+                    continue
                 body = raw.replace("\r\n", "\n")
                 key, state = f"{w}:{i}", hashlib.sha256(data).hexdigest()
                 states = seen.setdefault(e["path"], {})
@@ -1004,9 +1031,22 @@ class Chain:
                 eol = "\r\n" if 2 * ends.count("\r\n") > len(ends) else "\n"
                 data = (raw[:start] + new.replace("\n", eol) + raw[stop:]).encode("utf-8")
                 # Record first: after a kill between the two writes, the file's old hash shows the edit is not in.
-                states[hashlib.sha256(data).hexdigest()] = states[state] + [key]
-                swap(book, json.dumps(record, indent=1).encode("utf-8"))
-                swap(f.resolve(), data)
+                mark = hashlib.sha256(data).hexdigest()
+                was = states.get(mark)
+                states[mark] = states[state] + [key]
+                try:
+                    swap(book, json.dumps(record, indent=1).encode("utf-8"))
+                    swap(f.resolve(), data)
+                except OSError as exc:
+                    # Nothing went in: take the edit back out of the record, and go on to the next one.
+                    if was is None:
+                        del states[mark]
+                    else:
+                        states[mark] = was
+                    with contextlib.suppress(OSError):
+                        swap(book, json.dumps(record, indent=1).encode("utf-8"))
+                    rep.append(f"NOT APPLIED  {e['id']}  {e['path']}: cannot write the file: {exc}")
+                    continue
                 rep.append(f"applied      {e['id']}  {e['path']}")
         earlier = "\n" + report.read_text(encoding="utf-8") if report.is_file() else ""
         swap(report, (f"# Applied to {target}\n\n" + "\n".join(rep) + "\n" + earlier).encode("utf-8"))

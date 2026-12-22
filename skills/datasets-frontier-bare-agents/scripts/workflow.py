@@ -19,8 +19,10 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import unicodedata
 import warnings
 from collections import defaultdict
 from decimal import Decimal
@@ -30,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import bare  # noqa: E402
 from flow_io import (  # noqa: E402
+    TIMED_OUT,
     apply_lines,
     build,
     dump,
@@ -130,12 +133,13 @@ ONE_FUNCTION = (
     "If the brief says the code is already right, assert that behaviour. "
     "If the brief cannot be checked because a decision is missing, "
     "return exactly one line: UNDECIDED: and what is missing. "
-    f"Otherwise return only Python code that starts with {CHECK_FUNCTION}: with no prose and no code fence."
+    f"Otherwise return only that one function: Python code that starts with {CHECK_FUNCTION}: with no prose and no code fence. "
+    "Put every import and helper inside it. Nothing may stand beside it."
 )
 # Written above the model's function, so the draft is one script the user can read and run.
 LOADER = '''"""Acceptance check. Run it from the folder that holds the job's files. Exit 0 is a pass, 1 a failure.
 
-workflow.py wrote the loader and the last line. The model wrote only what stands between them.
+workflow.py wrote the loader and the last two lines. The model wrote only what stands between them.
 """
 import importlib
 import importlib.util
@@ -217,11 +221,11 @@ def _run(check):
 
 
 '''
-CALL = "\n\nsys.exit(_run(check))\n"
+CALL = '\n\nif __name__ == "__main__":\n    sys.exit(_run(check))\n'
 # Only the first non-blank line counts. Markup is allowed: "# UNDECIDED: x" would pass as an empty script.
 UNDECIDED = re.compile(r"\s*[#*` \t]*undecided:\**", re.I)
-# A drafted brief ends each guess with a question mark. Trailing spaces and Markdown marks do not hide it.
-GUESS = re.compile("[?\uff1f][\\s*_`)\\]\"']*\\Z")
+# A drafted brief ends each guess with a question mark, in any script. Trailing spaces, stops and Markdown marks do not hide it.
+GUESS = re.compile("[?\uff1f\u061f\u037e\u203d][\\s*_`)\\]\"'.!]*\\Z")
 # What later stages are told when the free check contradicts a reader's "unchanged".
 OVERRULED = "unchanged, but the check {} on the untouched files"
 ANGLES = ("Prefer the smallest local correction.", "Consider edge cases and regressions first.")
@@ -231,14 +235,51 @@ PYTHON = rb"(?:python|pypy)[\d.]*\w{0,2}(?:-dbg|-[a-z]*\d+)?(?:\.exe)?"
 # The program's own message, after any wrapper prefix. A double quote before it means a check only quoted it.
 CANNOT_RUN = re.compile(
     rb"^[^\"\n]*" + PYTHON + rb": can't open file ([^\n]*)"
-    rb"|^[^\"\n]*'\"?[^\"\n]*\"?' is not recognized as an internal or external command",
+    rb"|^[^\"\n]*'\"?[^\"\n]*\"?' is not recognized as an internal or external command"
+    # bash, dash and zsh, whose script can go on after a missing command and end with another exit code
+    rb"|^[^\"'\n]*: line \d+: [^\"'\n:]+: command not found\r?$|^zsh:\d+: command not found: "
+    rb"|^(?:[^\"'\n:]*(?:\.sh|/sh|/dash)|sh|dash): \d+: [^\"'\n:]+: not found\r?$",
     re.I | re.M,
 )
 
 
+def python_script(args):
+    """The script on a Python command line, "" without one, None when -c or -m runs code that is not a script file.
+    The separate values of -W, -X and --check-hash-based-pycs are not the script."""
+    args = iter(args)
+    for arg in args:
+        if arg == "--":
+            return next(args, "")
+        if not arg.startswith("-") or arg == "-":
+            return arg
+        if arg == "--check-hash-based-pycs":
+            next(args, None)
+        elif not arg.startswith("--"):
+            for end, letter in enumerate(arg[1:], 2):
+                if letter in "cm":
+                    return None
+                if letter in "WX":
+                    if end == len(arg):
+                        next(args, None)
+                    break
+    return ""
+
+
+def witnessed(code, log):
+    """The witness's exit code, or "no match line" for an exit 1 whose last line is not WITNESS: MATCH. An uncaught error in a
+    script exits 1 too, so the code alone would let a crashed witness approve a patch."""
+    if code != 1:
+        return code
+    with log.open("rb") as f:
+        f.seek(max(0, log.stat().st_size - 2000))
+        lines = f.read().split()
+    return code if lines[-2:] == [b"WITNESS:", b"MATCH"] else "no match line"
+
+
 def cannot_run(code, log, check=()):
     """True when the check itself never started: a shell's not-found or not-executable exit, or an interpreter
-    that could not open the check script. A check that ran and failed is a normal failing baseline."""
+    that could not open the check script. A command missing inside a shell script counts too. Any other check that ran
+    and failed is a normal failing baseline."""
     if code in (126, 127, 9009):
         return True
     try:
@@ -249,8 +290,11 @@ def cannot_run(code, log, check=()):
         return False
     if not code:
         return False
-    script = next((arg for arg in check[1:] if not arg.startswith("-")), "")
-    if script.lower().endswith(".py") and re.fullmatch(PYTHON, os.fsencode(Path(check[0]).name), re.I):
+    python = bool(check) and re.fullmatch(PYTHON, os.fsencode(Path(check[0]).name), re.I)
+    script = python_script(check[1:]) if python else ""
+    if script is None:
+        return False  # -c or -m: Python opens no script file, so either message came from a check that ran.
+    if script.lower().endswith(".py"):
         # Python was launched directly, so a message about anything but its script came from a check that ran.
         name = Path(script).name  # The log's encoding is unknown, so a non-ASCII name is not compared.
         return any(m[1] and (not name.isascii() or name.encode() in m[1]) for m in CANNOT_RUN.finditer(tail))
@@ -275,9 +319,15 @@ def compiles(raw):
 
 
 def one_function(text):
-    """True for a reply that starts with check(m) and only defines things. Other top-level code could end the script early."""
-    allowed = (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign)
-    return text.startswith(CHECK_FUNCTION) and all(isinstance(node, allowed) for node in ast.parse(text + "\n\n").body)
+    """True for a reply that is one bare check(m) and nothing else. Anything beside it, a default or an annotation runs
+    when the script loads, where it could end the script or replace the loader, so that every patch would pass."""
+    try:
+        body = ast.parse(text + "\n\n").body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    if not text.startswith(CHECK_FUNCTION + ":") or len(body) != 1 or not isinstance(body[0], ast.FunctionDef):
+        return False
+    return not body[0].decorator_list and not body[0].returns
 
 
 class Stop(Exception):
@@ -342,7 +392,11 @@ def guess_lines(text):
 
 def checked_directory(base, name):
     path = Path(os.path.abspath(base / name))
-    require(path.resolve() == path, "root and output must not traverse links")
+    real = path.resolve()
+    require(
+        real == path,
+        f"root and output must not traverse links, short names or mapped drives: give the real path {real}",
+    )
     return path
 
 
@@ -366,14 +420,32 @@ def command(base, argv):
     require(
         isinstance(argv, list) and argv and all(string(s) for s in argv), "checks must be trusted argv lists"
     )
-    exe = argv[0]
+    exe, hint = argv[0], ""
     if "/" in exe or "\\" in exe:
-        exe = str((base / exe).resolve())
+        exe = os.path.abspath(base / exe)  # Not resolve(): a venv's python is a link, and following it loses the venv.
         binary = shutil.which(exe)
     else:
         binary = on_path(exe)
-    require(binary, f"check executable not found: {exe}")
+        # Stock Linux and macOS often have python3 only, so name it when it is there.
+        if not binary and exe.lower() in ("python", "python.exe", "py") and on_path("python3"):
+            hint = ". python3 is on PATH, so use that name"
+    require(binary, f"check executable not found: {exe}{hint}")
     return [binary, *argv[1:]]
+
+
+def spelled(root, name):
+    """True when each part of name is spelled as its directory entry is. A case-insensitive volume opens either."""
+    folder = root
+    for part in name.split("/"):
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            return False
+        # Some volumes store another Unicode form of the same name, so only case and letters are compared.
+        if unicodedata.normalize("NFC", part) not in {unicodedata.normalize("NFC", e) for e in entries}:
+            return False
+        folder = folder / part
+    return True
 
 
 class Job:
@@ -426,7 +498,10 @@ class Job:
             "missing source root, Prefetch script or launcher",
         )
         require(
-            not self.output.exists() and not self.output.is_relative_to(self.root),
+            not self.output.exists()
+            and not self.output.is_relative_to(self.root)
+            # A case-insensitive volume can spell root another way, so compare by identity too.
+            and not any(p.exists() and p.samefile(self.root) for p in self.output.parents),
             "choose a fresh output directory outside root",
         )
         self.files = cfg["files"]
@@ -436,7 +511,7 @@ class Job:
                 isinstance(paths, list)
                 and paths
                 and all(string(s) for s in paths)
-                and len({s.casefold() for s in paths}) == len(paths),
+                and len({unicodedata.normalize("NFC", s).casefold() for s in paths}) == len(paths),
                 "expected distinct file names",
             )
         require(set(self.editable) <= set(self.files), "editable must be a subset of files")
@@ -447,7 +522,8 @@ class Job:
                 and not re.search(r'[\\:<>?"*|]', name)
                 and all(part and not part.endswith((".", " ")) for part in name.split("/"))
                 and p.resolve() == p
-                and p.is_file(),
+                and p.is_file()
+                and spelled(self.root, name),
                 f"invalid or missing relative file {name!r}",
             )
         other = [name for name in self.files if Path(name).suffix != ".py"]
@@ -668,6 +744,15 @@ def canonical(value):
     return json.dumps(value, allow_nan=False, sort_keys=True)
 
 
+def cited(name, files):
+    """The listed name a reply cites. A model may write an accented name in the other Unicode form."""
+    if name in files:
+        return name
+    form = unicodedata.normalize("NFC", name)
+    same = [listed for listed in files if unicodedata.normalize("NFC", listed) == form]
+    return same[0] if len(same) == 1 else name  # Two listed names that normalise alike stay exact.
+
+
 def evidence(reply, files, dispute=None):
     """Validate the trace's reference and consistency. Only a real test proves its prediction."""
     fields = {"input", "expected", "observed", "file", "line", "quote", "reason", "status"}
@@ -677,12 +762,12 @@ def evidence(reply, files, dispute=None):
     require(
         set(reply) == fields
         and string(reply["file"])
-        and reply["file"] in files
+        and cited(reply["file"], files) in files
         and type(reply["line"]) is int
         and string(reply["quote"]),
         "incomplete challenge evidence",
     )
-    lines = files[reply["file"]].decode("utf-8-sig").splitlines()
+    lines = files[cited(reply["file"], files)].decode("utf-8-sig").splitlines()
     n = reply["line"]
     require(1 <= n <= len(lines) and reply["quote"] in lines[n - 1], "challenge citation does not match")
     if dispute is not None:
@@ -791,7 +876,11 @@ class Prior:
         why = "not finished in the earlier run"
         for folder in sorted((self.path / wave).glob("*")):
             try:
-                packets = {p.stem: p.read_bytes().decode() for p in (folder / "packets").glob("*.md")}
+                packets = {
+                    p.stem: p.read_bytes().decode()
+                    for p in (folder / "packets").glob("*.md")
+                    if not p.name.startswith("._")  # A macOS AppleDouble companion is not a packet.
+                }
                 if packets.keys() != opts.keys():
                     continue
                 why = "the model, effort, prompt or evidence from an earlier stage changed"
@@ -823,11 +912,21 @@ class Prior:
                 ):
                     continue
                 why = "its earlier reply is damaged or cannot be used"
+                spoilt = []
                 for name, row in by_name.items():
                     path = folder / "answers" / f"{name}.answer.md"
                     require(row.get("answer_bytes") in (None, path.stat().st_size), "answer size changed")
                     if not self.job.ladder:  # A ladder treats an unusable reply as a failed rung and goes on.
-                        usable(path, role_of(wave), json.loads(evidence_text[name]), self.job, originals)
+                        try:
+                            usable(path, role_of(wave), json.loads(evidence_text[name]), self.job, originals)
+                        except ValueError as exc:
+                            parse_reply(path)  # A contest goes on past one writer's invalid edits, never past an unreadable reply.
+                            if wave != "write" or len(by_name) == 1:
+                                raise
+                            spoilt.append(exc)
+                if spoilt and len(spoilt) == len(by_name):
+                    raise spoilt[0]
+                shown = {name: json.loads(text) for name, text in evidence_text.items()}
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             costs = [row.get("cost_usd") for row in probes + rows]
@@ -835,7 +934,7 @@ class Prior:
                 folder=folder,
                 original_usd=sum((Decimal(str(c)) for c in costs if c is not None), Decimal(0)),
                 original_unknown=costs.count(None),
-                shown={name: json.loads(text) for name, text in evidence_text.items()},
+                shown=shown,
             ), None
         return None, why
 
@@ -885,7 +984,7 @@ class Prior:
                         stage=wave,
                         names=names,
                         model=model,
-                        depends_on_checks=not (first or sole),
+                        depends_on_checks=overruled or not (first or sole),
                         saved=PROBE + money(usd) * len(names),
                     )
                 )
@@ -1106,6 +1205,17 @@ class Run:
                     require(not answers[name]["edits"], f"{wave} cannot edit files")
         return answers
 
+    def timed(self, event, name, files, **kwargs):
+        """Run the trusted check for this event. A timeout is marked on it, so it is not reported as an interruption."""
+        try:
+            feedback = build(self.job, name, files, **kwargs)
+            if feedback["check_exit"] == TIMED_OUT:
+                event["timeout"] = self.job.timeout
+            return feedback
+        except subprocess.TimeoutExpired:
+            event["timeout"] = self.job.timeout
+            raise
+
     def challenge(self, names, retry):
         prefix = "re" if retry else ""
         data = {}
@@ -1120,10 +1230,12 @@ class Run:
             if self.job.witness:
                 event = dict(stage="witness", name=name)
                 self.stages.append(event)
-                code = build(self.job, "witness-" + name, self.copies[name], witness=reply)["check_exit"]
+                code = self.timed(event, "witness-" + name, self.copies[name], witness=reply)["check_exit"]
+                code = witnessed(code, self.out / "builds" / ("witness-" + name) / "check.log")
                 candidate["witness_exit"] = event["exit"] = code
                 if code not in (0, 1) or (clear and code == 0):
-                    raise Stop(f"witness blocked {name}, exit {code}", 6)
+                    why = "exit 1 without a last line WITNESS: MATCH" if code == "no match line" else f"exit {code}"
+                    raise Stop(f"witness blocked {name}, {why}", 6)
                 candidate["eligible"] = code == 1
             elif clear:
                 candidate["eligible"] = True
@@ -1135,10 +1247,15 @@ class Run:
             candidate["eligible"] = evidence(reply, self.copies[name], candidate["challenge"])
 
     def evaluate(self, replies, retry=False):
-        passing, timeout = {}, None
+        passing, timeout, invalid = {}, None, None
         for name, reply in replies.items():
             candidate = self.candidates[name] = {"proposal": reply, "eligible": False}
-            files = apply_lines(self.originals, self.job.editable, reply)
+            try:
+                files = apply_lines(self.originals, self.job.editable, reply)
+            except ValueError as exc:
+                candidate["failure"] = f"invalid edits: {exc}"
+                invalid = invalid or exc
+                continue
             if reply["status"] == "insufficient":
                 continue
             self.copies[name] = files
@@ -1146,7 +1263,7 @@ class Run:
             event = {"stage": "build", "name": name}
             self.stages.append(event)
             try:
-                feedback = build(self.job, name, files)
+                feedback = self.timed(event, name, files)
             except subprocess.TimeoutExpired as exc:
                 candidate["failure"] = f"check timed out after {self.job.timeout}s"
                 timeout = exc
@@ -1158,9 +1275,11 @@ class Run:
                     candidate["eligible"] = True
                 else:
                     passing[name] = self.passed(name)
-        # With no finished check there is nothing to review or repair, so the timeout still stops the run.
-        if timeout and not any("build" in self.candidates[name] for name in replies):
-            raise timeout
+            elif feedback["check_exit"] == TIMED_OUT:
+                candidate["failure"] = f"check timed out after {self.job.timeout}s"
+        # With no finished check there is nothing to review or repair, so invalid edits or the timeout still stop the run.
+        if (invalid or timeout) and not any("build" in self.candidates[name] for name in replies):
+            raise invalid or timeout
         self.review(passing, retry)
 
     def passed(self, name):
@@ -1186,7 +1305,7 @@ class Run:
         event = dict(stage="baseline", name=name)
         self.stages.append(event)
         try:
-            feedback = build(self.job, name, self.originals)
+            feedback = self.timed(event, name, self.originals)
         except OSError as exc:
             raise Stop(f"the check cannot run on the untouched files ({type(exc).__name__}); fix the check before paying for a writer")
         code = event["exit"] = feedback["check_exit"]
@@ -1204,7 +1323,7 @@ class Run:
         except subprocess.TimeoutExpired:
             feedback, found = None, "timed out"
         else:
-            found = f"exited {feedback['check_exit']}"
+            found = "timed out" if feedback["check_exit"] == TIMED_OUT else f"exited {feedback['check_exit']}"
         claim = f"The reader said no change is needed. The check {found} on the untouched files"
         # The next stage can still stop at its load check, so the notes say what was needed, not what ran.
         if not feedback or feedback["check_exit"]:
@@ -1256,14 +1375,15 @@ class Run:
         event = {"stage": "build", "name": name}
         self.stages.append(event)
         try:
-            feedback = build(self.job, name, files)
+            feedback = self.timed(event, name, files)
         except subprocess.TimeoutExpired:
             candidate["failure"] = f"check timed out after {self.job.timeout}s"
             return False
         event["exit"] = feedback["check_exit"]
         candidate["build"] = feedback
         if feedback["check_exit"]:
-            candidate["failure"] = f"check exit {feedback['check_exit']}"
+            late = feedback["check_exit"] == TIMED_OUT
+            candidate["failure"] = f"check timed out after {self.job.timeout}s" if late else f"check exit {feedback['check_exit']}"
         candidate["eligible"] = not feedback["check_exit"]
         return candidate["eligible"]
 
@@ -1339,6 +1459,19 @@ class Run:
         put(self.out / DRAFTS["check"], script)
         return 0, "Draft check written. It has not been run.", "check_draft"
 
+    def challenge_fits(self):
+        """A proposal is about as large as the originals. Size-check a challenge of them before any paid call."""
+        if "challenge" not in self.job.waves:
+            return
+        files = {path: raw.decode("utf-8-sig").splitlines() for path, raw in self.originals.items()}
+        payload = canonical({"proposed_files": files, "numbering": "First entry of each array is line 1"})
+        steps = prompt(self.job, "challenge")
+        for instruction in {s["instruction"] for s in self.job.waves["challenge"].values()}:
+            require(
+                len(build_prompt(steps, packet_text(instruction, payload, self.body)).encode()) <= CANNOT_FIT_BYTES,
+                "challenge prompt too large",
+            )
+
     def execute(self):
         self.originals, self.body = snapshot(self.job)
         self.stages.append(dict(stage="prefetch", bytes=len(self.body.encode())))
@@ -1349,6 +1482,7 @@ class Run:
                 return None
             self.climb()
         else:
+            self.challenge_fits()
             met = False
             if "read" in self.job.waves:
                 reader = self.ask("read", {"reader": {}})["reader"]
@@ -1368,7 +1502,7 @@ class Run:
         if self.patches[chosen]:
             event = dict(stage="final_build", name=chosen)
             self.stages.append(event)
-            event["exit"] = build(self.job, "final", self.copies[chosen])["check_exit"]
+            event["exit"] = self.timed(event, "final", self.copies[chosen])["check_exit"]
             if event["exit"]:
                 raise Stop("fresh final check failed", 6)
             verify(self.job.root, self.originals)
@@ -1383,7 +1517,8 @@ class Run:
             calls = [c for c in self.calls if c["stage"] == wave]
             item = self.candidates.get(name)
             outcome = "passed" if item and item["eligible"] else "failed" if item else "not run"
-            if not item and calls:
+            # A candidate with no finished check and no failure text was cut off inside its build.
+            if (not item and calls) or (item and not (item["eligible"] or "failure" in item or "build" in item)):
                 outcome = "interrupted"
             row = dict(
                 rung=i,
@@ -1464,10 +1599,12 @@ class Run:
         if verdict == "draft":
             lines += ["Correct [the draft](BRIEF.draft.md) and confirm it before using it as `brief_file`.", ""]
         if verdict == "check_draft":
+            # The job's check is found through PATH, and stock Linux and macOS have python3 but no python.
+            python = "python" if on_path("python") or not on_path("python3") else "python3"
             lines += [
                 "Read all of [the draft](CHECK.draft.py) before using it. It is model-written code and has not been run.",
                 "Compare each assert with your brief. Then point the job's `check` at it by absolute path, such as "
-                '`["python", "-I", "-B", "/absolute/path/CHECK.draft.py"]`, and choose a fresh `output`.',
+                f'`["{python}", "-I", "-B", "/absolute/path/CHECK.draft.py"]`, and choose a fresh `output`.',
                 "",
             ]
         if verdict == "undecided":
@@ -1491,7 +1628,8 @@ class Run:
                 + ", paid by an earlier run and not counted above.",
             ]
         if self.baseline is not None:
-            lines += ["", f"The check exited {self.baseline} on the untouched files before any paid call."]
+            found = "timed out" if self.baseline == TIMED_OUT else f"exited {self.baseline}"
+            lines += ["", f"The check {found} on the untouched files before any paid call."]
             if not self.baseline and verdict in ("fix", "unchanged"):
                 lines.append(
                     "**The check already passed on the untouched files**, so passing it "
@@ -1521,7 +1659,9 @@ class Run:
             stage, status = event["stage"], event.get("exit")
             names = ", ".join(event.get("names", [event.get("name", "")]))
             outcome = "Recorded"
-            if status is not None:
+            if status == TIMED_OUT:
+                outcome = "Timed out"
+            elif status is not None:
                 outcome = "Passed" if status == 0 else f"Exit {status}"
                 if stage == "witness":
                     outcome = {0: "Mismatch reproduced", 1: "Match verified"}.get(status, outcome)
@@ -1529,6 +1669,8 @@ class Run:
                 outcome = "Reused"
             elif stage == "decision":
                 outcome = "Choice " + summary_text(event["response"]["choice"])
+            elif "timeout" in event:
+                outcome = "Timed out"
             elif stage in ("baseline", "build", "witness", "final_build") or event.get("batch"):
                 outcome = "Interrupted"
             lines.append(f"| {stage.replace('_', ' ').capitalize()} | {names} | {outcome} |")
@@ -1554,8 +1696,12 @@ class Run:
             if "challenge" in item and "witness_exit" not in item:
                 lines.append("- The challenge describes a predicted result. No local witness verified it.")
         lines += ["", "See [result.json](result.json) for individual call records and evidence."]
-        dump(self.out / "result.json", result)
-        put(self.out / "SUMMARY.md", "\n".join(lines) + "\n")
+        try:
+            dump(self.out / "result.json", result)
+            put(self.out / "SUMMARY.md", "\n".join(lines) + "\n")
+        except (OSError, ValueError) as exc:
+            # The run is over and may have spent. Keep its exit code and still print the verdict line below.
+            print(f"workflow: report not written: {exc}", file=sys.stderr)
         shown = {}
         if drafting:
             path = str(self.out / result["draft"]) if result["draft"] else None
@@ -1582,6 +1728,18 @@ class Run:
             )
         )
         return code
+
+
+def stop_signals():
+    """Make SIGTERM and SIGHUP stop a run as Ctrl-C does: the launcher is killed and the batch is accounted."""
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)  # Windows has no SIGHUP.
+        try:
+            # A signal that is already ignored, as under nohup, stays ignored.
+            if number is not None and signal.getsignal(number) is signal.SIG_DFL:
+                signal.signal(number, signal.default_int_handler)
+        except ValueError:
+            pass  # Not the main thread, where no handler can be set.
 
 
 def main(argv=None):
@@ -1615,6 +1773,7 @@ def main(argv=None):
         job.output.mkdir(parents=True)
         dump(job.output / "plan.json", plan)
         runner = Run(job, cap, prior)
+        stop_signals()
         try:
             if drafting:
                 code, reason, verdict = runner.draft() if drafting == "brief" else runner.draft_check()
@@ -1627,7 +1786,12 @@ def main(argv=None):
         except subprocess.TimeoutExpired:
             return runner.finish(4, f"trusted check exceeded {job.timeout}s")
         except OSError as exc:
-            return runner.finish(4, f"{exc.strerror} ({Path(exc.filename).name if exc.filename else 'I/O'})")
+            if not exc.strerror:
+                # A library error such as shutil.Error has only a message, which can hold absolute paths.
+                print(f"workflow: {exc}", file=sys.stderr)
+            named = exc.filename and isinstance(exc.filename, (str, bytes, os.PathLike))
+            where = Path(os.fsdecode(exc.filename)).name if named else "I/O"
+            return runner.finish(4, f"{exc.strerror or type(exc).__name__} ({where})")
         except (ValueError, OverflowError, RecursionError) as exc:
             return runner.finish(4, str(exc))
         if drafting:

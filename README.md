@@ -7,13 +7,19 @@
 
 **Give Claude a bounded job. Get a proposal you can test and undo.**
 
-Start with a free plan. Use one reader for a complete packet, a worker in its own job copy to edit files or several competing writers when the approach is uncertain. Keep your own checker in charge of what passes.
+For people who use Claude Code to change code. You write a job file. Claude proposes a fix on a copy of your files. Your own check decides what passes. When a fix is selected, you get a patch file. Your own files are not changed.
+
+The `plan` command prints the cost ceiling. It makes no paid calls. Use one writer for a clear change. Use two to ten competing writers when more than one fix could be right.
+
+In a test, 8 faulty fixes all passed a quick check. In 72 Claude reviews of those fixes, 68 rejected the fix and none accepted it. 4 replies were invalid. [See the numbers](#did-a-second-opinion-help)
 
 [Try the free plan](#try-the-free-plan) · [Choose a workflow](#choose-a-workflow) · [Review benchmark](benchmarks/README.md) · [Get Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch)
 
 ## Try the free plan
 
 The example has two real faults. A list skips its first rows and drops its final partial page. Ask two writers for independent repairs and challenge each passing proposal with a boundary case.
+
+This example runs from a clone. You do not need the plugin for it. To use the skill inside Claude Code, [install the plugin](#install-in-claude-code).
 
 With Python 3.10 or later and Git, start in an empty directory. Substitute `python3` where needed.
 
@@ -25,7 +31,7 @@ python -I -B skills/datasets-frontier-bare-agents/examples/prepare.py paging dem
 python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py plan demo/JOB.json
 ```
 
-The plan prints JSON. Check for `"ceiling_usd": 3.7`, a **US$3.70 ceiling** for this example, including conditional stages and probes. Planning makes no paid calls and writes no files. Stop here unless you have approval to spend.
+The plan prints JSON. Check for `"ceiling_usd": 3.7`, a **US$3.70 ceiling** for this example, which counts every stage that might run and one small start-up check for each batch of agents. Planning makes no paid calls and writes no files. Stop here unless you have approval to spend.
 
 `prepare.py` creates `demo/` in the current directory and finds Prefetch in the sibling clone. For any other layout, pass `--prefetch PATH/TO/job_packet.py` when preparing the job. [How it finds Prefetch](skills/datasets-frontier-bare-agents/examples/README.md#prepare-and-plan-for-free)
 
@@ -41,7 +47,7 @@ The run used seven workers and four probes. The ceiling is a planning limit. Act
 |---|---|---|
 | `quick` | One clear change | A single writer and a local check |
 | `review` | Changes across several files | A reader, writer, build and independent review |
-| `adversarial` | Plausible fixes with difficult edge cases | Ask for a counterexample and replay it when a trusted checker is supplied |
+| `adversarial` | Fixes where you want a failing input you can replay | Ask for a counterexample and replay it when a trusted checker is supplied |
 | `contest` | Multiple defensible solutions | Compare two to ten writers and judge distinct passing proposals blind |
 
 Add `"adversarial": true` to a contest for both checks. Set different instructions, models and effort per stage. A selected change produces `selected.patch` and a summary. The source stays untouched. [Write your own job](skills/datasets-frontier-bare-agents/references/workflows.md)
@@ -73,12 +79,16 @@ Execution needs Claude Code, an authorised account and a spending limit. Use tru
 /plugin install datasets-frontier-bare-agents --marketplace Achillesfeel/Datasets-Frontier-Bare-Agents
 ```
 
+This needs Claude Code 2.1.275 or later. On an older version, run `/plugin marketplace add Achillesfeel/Datasets-Frontier-Bare-Agents` and then `/plugin install datasets-frontier-bare-agents@datasets-frontier-bare-agents`.
+
 This marketplace also lists `datasets-frontier-prefetch`. Install each plugin once. If Prefetch is already installed from [its own repository](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch), keep that copy.
 
-Already using the earlier marketplace? Switch from the earlier `bare-agents` plugin to `datasets-frontier-bare-agents`. Keep only one enabled copy. The Python commands and job format are unchanged. Check the reported version in a fresh session. The active skill is `datasets-frontier-bare-agents:datasets-frontier-bare-agents`. You can also use the scripts directly from a checkout.
+You can also use the scripts directly from a checkout. The skill's full name is `datasets-frontier-bare-agents:datasets-frontier-bare-agents`: the plugin name, then the skill name.
+
+Only if the earlier `bare-agents` plugin is installed: switch to `datasets-frontier-bare-agents` and keep only one enabled copy. The Python commands and job format are unchanged. Check the reported version in a fresh session.
 
 ## Verify the release
 
-Run `python -m pytest -q skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. Check the skip summary for platform and model requirements.
+Run `python -m pytest -q -rs skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. A good run ends with a line that says `passed` and does not say `failed` or `error`. `-rs` lists each skipped test with its reason. Check those reasons for platform and model requirements.
 
-**2.6.0** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
+**2.7.0** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)

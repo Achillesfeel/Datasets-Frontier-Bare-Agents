@@ -72,7 +72,10 @@ from pathlib import Path
 w = json.load(sys.stdin)
 if w['input'] != [1,2]:
     sys.exit(2)
-sys.exit(0 if Path('answer.txt').read_text().startswith('okay') else 1)
+if Path('answer.txt').read_text().startswith('okay'):
+    sys.exit(0)
+print('WITNESS: MATCH')
+sys.exit(1)
 """
 APPROVE = {"status": "unchanged", "edits": [], "reason": "approved independently"}
 DRAFT = "## Goal\nThe label reads ok.\n\n## Must hold\n- Only line 1 changes?\n\n## Keep\n- The last line."
@@ -1300,14 +1303,14 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         full = self.cli("plan")
         plan = self.cli("plan", "--reuse", "out")
         self.assertEqual([(s["stage"], s["names"]) for s in plan["reuse"]["stages"]], [("read", ["reader"]), ("write", ["w1"])])
-        self.assertEqual((full["ceiling_usd"], plan["ceiling_usd"], plan["reuse"]["full_ceiling_usd"]), (0.75, 0.45, 0.75))
-        self.assertEqual((plan["agents"], plan["probes"]), (3, 3))
+        self.assertEqual((full["ceiling_usd"], plan["ceiling_usd"], plan["reuse"]["full_ceiling_usd"]), (0.75, 0.6, 0.75))    # the writer heard the check, so it may be paid again
+        self.assertEqual((plan["agents"], plan["probes"]), (4, 4))
         self.assertEqual(plan["reuse"]["pays_from"]["stage"], "review")
         self.assertFalse(self.out.exists())
-        self.cli("run", "--execute", "--cap-usd", "0.44", "--reuse", "out", code=3)
+        self.cli("run", "--execute", "--cap-usd", "0.59", "--reuse", "out", code=3)
         before = {p: p.read_bytes() for p in (self.base / "out").rglob("*") if p.is_file()}
         self.answers["write/w1"] = write("a second call would answer this")
-        result = self.resume(cap="0.45")
+        result = self.resume(cap="0.6")
         self.assertEqual(self.launches(), ["review"])
         self.assertEqual({p: p.read_bytes() for p in (self.base / "out").rglob("*") if p.is_file()}, before)
         self.assertIn(b"+ok", (self.out / "selected.patch").read_bytes())
@@ -1532,7 +1535,7 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         plan = self.cli("plan", "--reuse", "out")
         self.assertEqual(
             [(s["stage"], s["depends_on_checks"]) for s in plan["reuse"]["stages"]],
-            [("read", False), ("write", False), ("review", True)],
+            [("read", False), ("write", True), ("review", True)],
         )
         result = self.resume(cap=str(plan["ceiling_usd"]))
         self.assertEqual((self.launches(), result["selected"]), (["review", "challenge"], "reader"))
@@ -1541,15 +1544,9 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.stopped("review")
         path = self.base / "check.py"
         path.write_text(path.read_text().replace("else 1)", "else 3)"))
-        result = self.resume(4)
-        self.assertEqual((self.launches(), result["calls"]), ([], []))
-        self.assertIn("planned reuse of write", result["reason"])
-        self.assertNotIn("the writer ran", (self.out / "SUMMARY.md").read_text(encoding="utf8"))
-        # The stopped output keeps the reader, so resuming from it needs no second reader.
-        self.job["output"], self.out = "third", self.base / "third"
-        plan = self.cli("plan", "--reuse", "again")
-        self.assertEqual(plan["ceiling_usd"], 0.6)
-        result = self.resume(cap="0.6", prior="again")
+        plan = self.cli("plan", "--reuse", "out")
+        self.assertEqual(plan["ceiling_usd"], 0.6)          # the plan already allows for paying the writer again
+        result = self.resume(cap="0.6")
         self.assertEqual((self.launches(), result["selected"]), (["write", "review"], "w1"))
         self.assertIn("exited 3 on the untouched files", json.dumps(self.packet("write", "w1")))
 

@@ -1,7 +1,7 @@
 # Commands
 
 - Run Bare Agents commands from its skill folder. In a clone that is `skills/datasets-frontier-bare-agents`. An installed copy has the same layout.
-- Use `python` on Windows. Use `python3` on Linux if `python` is unavailable.
+- Use `python` on Windows. Use `python3` on Linux or macOS if `python` is unavailable.
 - Replace `WORK` with the full path to a fresh job folder outside the project and skill folders.
 - Replace `PROJECT` with the full project path. Quote paths that contain spaces.
 - Treat models, amounts and widths below as examples.
@@ -41,7 +41,7 @@ python -I -B scripts/workflow.py plan "WORK/JOB.json"
 ```
 
 - Execution uses `run` in place of `plan`. It also needs `--execute` and a `--cap-usd` at or above the planned `ceiling_usd`.
-- The total covers writers, model checks, possible retries and one load probe per batch.
+- The total covers writers, model checks, possible retries and one probe per batch.
 - After a stop, set a fresh `output` and add `--reuse PRIOR_OUTPUT` to `plan` and `run`. Finished stages with unchanged inputs are not paid again. See [Resume after a stop](workflows.md#resume-after-a-stop).
 
 ## Choose a width
@@ -54,7 +54,7 @@ python -I -B scripts/calibrate.py --volume low --kind no-tools
 - The first command prints JSON with `agents_at_once`, `no_tools_at_once` and `notes`.
 - `--volume low`, `middle` or `upper` prints one number for `--jobs`, never above 16.
 - `--kind` takes `doers` (default) or `no-tools` and affects only `--volume`.
-- `--no-probe` skips a processor timing test of about six seconds.
+- `--no-probe` skips a free processor timing test of about six seconds. It is not the paid probe.
 - Battery saver, slow cores under load and low free memory reduce the settings.
 - The script cannot see your plan's usage limit. Start low.
 
@@ -87,10 +87,10 @@ This cap fits up to three packets.
 - Choose `--packet FILE`, which you can repeat, or `--packets-dir`. `--glob` defaults to `*.md`.
 - `--effort` is optional.
 - `--jobs` takes 1 to 16 and is required for more than one packet.
-- `--confirm-count` must equal the packet count above 10 packets. A plan does not need it.
+- With more than 10 packets, add `--confirm-count N`. N is the full packet count: 14 for 14 packets. A plan does not need it.
 - `--cap-usd` refuses a batch over the limit before any probe.
 - `--max-output-tokens` defaults to 32,000.
-- `--timeout` defaults to 900 seconds per agent. The load check gets the same limit, at most 300 seconds.
+- `--timeout` defaults to 900 seconds per agent. The probe gets the same limit, at most 300 seconds.
 - `--out-dir` defaults to `answers` beside the first packet.
 - `--pass-env NAME` passes one more environment variable. Repeat it as needed.
 
@@ -103,20 +103,20 @@ This cap fits up to three packets.
 - Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
 - When the strict parse fails but the answer holds exactly one JSON object that passes the contract, the row stays failed with `"recoverable": true` in its contract result, and the object is saved as `<packet name>.recovered.json`. Check it before paying for a rerun.
 - `--accept-embedded-json` (with `--contract` only) accepts such an answer: the row is ok, marked `"recovered": true`, with a warning. Zero or two or more objects are never accepted.
-- Never use `--contract` for grouped questions. They return an array, and the launcher exits 2.
+- Never use `--contract` for grouped questions. They return an array, so the launcher refuses the pair with exit 2 before it spends anything.
 
 ### Read the receipts
 
 - The probe must load at most 3,000 tokens. Its usage goes to `probes.jsonl`.
 - `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error.
 - After a usage limit, each packet that never started gets a row with `"ok": false` and the error `not started: usage limit`. Rerun the packets whose rows have `"ok": false`.
-- Each answer goes to `<packet name>.answer.md`. Duplicate names gain a folder name or number.
+- The answer for `batch-0001.md` goes to `batch-0001.answer.md`. Duplicate names gain a folder name or number.
 - A failed row can still have a partial answer file. Check `"ok": true` first.
 - A timeout leaves the cost unknown.
-- A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the load check included. After Ctrl+C no further packet is sent.
+- A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the probe included. After Ctrl+C no further packet is sent.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
 - Measured: Haiku found 99 of 100 planted markers in packs from 0.5 to 2.3 MB of code, in 12 to 30 seconds each. Twelve of sixteen 2 MB packs of run notes were refused as too long (about 1.1 to 1.27 million tokens). Split in two, about 0.5 to 0.64 million tokens each, all 24 were read.
-- Both JSONL files append. Use a fresh `--out-dir` for each run.
+- Both JSONL files append. Use a fresh `--out-dir` for each run, except to rerun failed grouped packets: keep that `--out-dir`, because `questions.py check` reads the last row for each packet.
 
 ## Run doers
 
@@ -133,8 +133,8 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - `--prompt-file`, `--dirs`, `--model`, `--tools`, `--budget-usd` and `--jobs` are required.
 - `{DIR}` and `{NAME}` in the task become the folder's path and name.
 - List each folder if your shell does not expand wildcards.
-- `--confirm-count` must equal the folder count above 10 folders.
-- `--effort` is optional. `--max-turns` defaults to 100 and `--timeout` to 2,700 seconds. The load check gets the same limit, at most 300 seconds.
+- With more than 10 folders, add `--confirm-count N`. N is the full folder count: 14 for 14 folders.
+- `--effort` is optional. `--max-turns` defaults to 100 and `--timeout` to 2,700 seconds. The probe gets the same limit, at most 300 seconds.
 - `--pulse-seconds` defaults to 120, accepts up to 3,600 and turns off at 0.
 - `--out` appends one row per worker. Create its parent folder first, because the launcher opens the file after the paid probe.
 - `--pass-env NAME` passes one more variable. The session's own variables never pass.
@@ -145,25 +145,24 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - The launcher passes your `PreToolUse` hooks to every worker and prints the group count. Stop if it reports none when you expect some.
 - A copied folder is not a sandbox. Tools such as Bash can reach outside it.
 - A doer that starts another launcher spends outside its own cap. Approve and cap that launch separately. See [skilled agents](skilled-agents.md).
-- A timeout, normal interruption or launcher exit stops each worker's process tree, the load check included. After a forced kill on Linux or macOS, check for leftover processes.
-
-Every worker's environment holds `BARE_AGENTS_WORKER=1`. A guard written for your own chat, such as one that makes a chat
-read a memory file before any other tool, can check for it and let workers through. Without that, the guard refuses
-each worker's first call and the worker either reads the file or stops.
+- A timeout, normal interruption or launcher exit stops each worker's process tree, the probe included. After a forced kill on Linux or macOS, check for leftover processes.
+- If you have a guard hook written for your own chat, such as one that makes a chat read a memory file before any other tool, make it let workers through when `BARE_AGENTS_WORKER=1` is set. Every worker's environment holds that variable. Without this, the guard refuses each worker's first call and the worker either reads the file or stops.
 
 ### Add skills
 
 - `--skills on` loads each folder's `.claude/skills/`. The default is `off`.
 - `--skill FOLDER` copies one skill into every working folder and turns skills on. Repeat it for more.
-- With `--skill`, discovery reads the skill list Claude Code gives in each folder, up to four at a time within `--jobs`. Folders with the same parent and byte-for-byte the same `.claude` content share one read, and stderr says how many were read. A folder with its own `.git`, a link in `.claude`, or settings other than `skillOverrides` always gets its own read. Discovery stops each discovery process tree at initialisation and validates every list before writing any skill overrides.
+- With `--skill`, the launcher first asks Claude Code for each folder's skill list. This is discovery. It runs up to four reads at a time, and never more than `--jobs`. Stderr says how many reads ran.
+- Folders with the same parent and identical `.claude` content share one read. A folder with its own `.git`, a link in `.claude`, or settings other than `skillOverrides` always gets its own read.
+- Each read stops Claude Code's whole process tree at start-up. The launcher checks every list before it changes any folder's settings.
 - It then switches off every other listed skill in that working folder's `.claude/settings.json`. Your user settings stay unchanged.
 - Discovery runs before the probe, has a 120-second limit and sits outside the printed ceiling.
 - Working folders cannot sit inside each other when skills are on, or overlap a skill source.
-
-### Read the receipts
-
 - A skilled launch excludes detected ancestor memory files. This does not remove instructions in the job itself.
-- Refusals are checked in stream order. For result-only replies the checker can look up just the matching run. Without tool results, a refusal count may be inferred from turns. Inspect the reported basis.
+
+### Read doer receipts
+
+- Refusals are checked in stream order. For result-only replies the checker can look up just the matching run. Without tool results, a refusal count may be inferred from turns. `refusals_inferred: true` in the row marks such a count.
 - The probe must load at most 12,000 tokens, or 15,000 with skills on.
 - Each finished worker writes `result.json` and `stderr.txt` in its folder.
 - `--out` rows hold status, turns, report, cost, models, tool calls and refusals.
@@ -187,7 +186,7 @@ Read [wide waves](wide-waves.md) first. Prove one folder before you widen.
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/a" "WORK/b" "WORK/c" --model sonnet --tools Read,Edit,Write --budget-usd 0.60 --jobs 2 --key-file KEY.txt --per-key 1 --control "WORK/wave.json" --out "WORK/wave.jsonl"
 ```
 
-- `--key-file NAME` reads a folder's key from the first line of that file. A folder without one is its own key.
+- `--key-file NAME` names a file in each folder. Its first line is that folder's key. A key is a group label, not an API key. Folders with the same first line share a key. A folder without the file is its own key.
 - `--per-key` limits running workers that share a key and needs `--key-file`.
 - `--control` reads a JSON file about once a second. Its values override the launch flags.
 
@@ -211,7 +210,7 @@ python -I -B scripts/synthesis_check.py "WORK/FINDERS.json" "WORK/SYNTHESIS.json
 - It never opens cited files. Read each claim against its source.
 - Exit 0 means the fields agree, 1 means findings and 2 means an input error.
 - See [synthesis](synthesis.md) for the row format.
-- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to request several live lines at once. See [checking a finding](full-guide.md#checking-a-finding) for the command.
+- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to ask Prefetch's live index several things in one run. It starts no model and costs nothing. See [checking a finding](full-guide.md#checking-a-finding) for the command.
 
 ## Grouped questions
 
@@ -236,7 +235,7 @@ python -I -B scripts/run_oneshot.py --prompt-file "WORK/job/steps.txt" --packets
 
 ### Check and retry
 
-Run the check from the Prefetch skill folder. Use the second command only for missing context. Use a shell that writes redirected output as UTF-8.
+Run the check from the Prefetch skill folder. Run the second command only when the check reports missing context. Use a shell that writes redirected output as UTF-8.
 
 ```sh
 python -I -B scripts/questions.py check "WORK/packets" "WORK/job" --root "PROJECT/src" > "WORK/checked.json"
@@ -244,7 +243,6 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 ```
 
 - The check compares quotes with the packet and current project. A match confirms text, not the conclusion.
-- Run the second command only when the check reports missing context.
 - Plan the retry separately with `WORK/second` in place of `WORK/job`.
 - Check it against `WORK/packets/wide`, then stop. Do not start a third pass.
 - Inspect the source yourself for invalid rows.

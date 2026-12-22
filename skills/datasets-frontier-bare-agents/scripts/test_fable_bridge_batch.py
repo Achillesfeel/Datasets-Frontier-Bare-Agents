@@ -2,6 +2,7 @@
 
 Run with: python -m pytest -q test_fable_bridge_batch.py
 """
+import re
 import sys
 from pathlib import Path
 
@@ -56,4 +57,4 @@ def test_f011_runs_without_docstring(tmp_path, monkeypatch, capsys):
 
     assert code == 0
     out = capsys.readouterr().out
-    assert out.startswith("## Request 1: delete\nREFUSED: ")
+    assert re.match(r"## Request 1: delete \[[0-9a-f]{32}\]\nREFUSED: ", out)

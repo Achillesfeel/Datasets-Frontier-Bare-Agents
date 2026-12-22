@@ -29,6 +29,7 @@ import json
 import multiprocessing as mp
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -98,9 +99,36 @@ def linux_power(root: Path, supplies_dir: Path | None = None, profile_file: Path
     if not can_unplug and not any(connected):
         connected = []      # idle USB or wireless ports on a machine with no battery say nothing about mains
     mains = any(connected) if connected else next(iter(charging)) if len(charging) == 1 else None
-    profile = signal(profile_file or root / "firmware/acpi/platform_profile")
-    saver = {"low-power": True, "power-saver": True, "balanced": False, "performance": False}.get(profile)
+    profile_path = profile_file or root / "firmware/acpi/platform_profile"
+    profile = signal(profile_path)
+    saver = {"low-power": True, "power-saver": True, "balanced": False, "balanced-performance": False,
+             "performance": False}.get(profile)
+    if profile == "quiet":      # the saver setting only where the firmware offers no low-power choice
+        choices = signal(profile_path.with_name(profile_path.name + "_choices")).split()
+        saver = True if choices and "low-power" not in choices else None
     return {"on_mains": mains, "battery_saver": saver}
+
+
+def mac_free_mb(page: int, total: int) -> int | None:
+    """Memory macOS can hand out, from vm_stat: free, inactive and speculative pages. None where it cannot be read."""
+    try:
+        text = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    pages = {}
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        if name.startswith("Mach"):
+            sizes = [w for w in rest.split() if w.isdigit()]
+            page = int(sizes[0]) if sizes else page     # vm_stat counts in the page size it reports
+        elif name in ("Pages free", "Pages inactive", "Pages speculative"):
+            count = rest.strip().rstrip(".")
+            if count.isdigit():
+                pages[name] = int(count)
+    if "Pages free" not in pages:
+        return None
+    avail = sum(pages.values()) * page // 2**20
+    return avail if 0 <= avail <= total else None
 
 
 def memory_mb() -> tuple[int | None, int | None]:
@@ -126,6 +154,8 @@ def memory_mb() -> tuple[int | None, int | None]:
         page = os.sysconf("SC_PAGE_SIZE")
         total = os.sysconf("SC_PHYS_PAGES") * page // 2**20
         avail = os.sysconf("SC_AVPHYS_PAGES") * page // 2**20 if "SC_AVPHYS_PAGES" in os.sysconf_names else None
+        if avail is None and sys.platform == "darwin":
+            avail = mac_free_mb(page, total)
         return total, avail
     except (ValueError, OSError, AttributeError):
         return None, None
@@ -245,11 +275,17 @@ def reading(run_probe: bool = True) -> dict:
         usable = min(usable, len(os.sched_getaffinity(0)))
     room = min((mb for mb in (avail, group_free) if mb is not None), default=None)
     pw = power()
-    pr = probe(usable) if run_probe else None
+    probe_failed = False
+    try:
+        pr = probe(usable) if run_probe else None
+    except (OSError, ImportError, RuntimeError):      # no sem_open or /dev/shm, or no new process or thread allowed here
+        pr, probe_failed = None, True
     share = pr["share_kept_per_core"] if pr else None
     chosen, notes = settings(usable, room, share, pw["battery_saver"])
     quiet, more = settings(usable, room, share, pw["battery_saver"], "no_tools")
     notes += [n for n in more if n not in notes]
+    if probe_failed:
+        notes.append("The timed probe could not run here (no process pool could be started): throttling is not measured.")
     if usable < cores:
         notes.append(f"This process may use only {usable} of the machine's {cores} logical processors: the settings are scaled to {usable}.")
     if room != avail:
