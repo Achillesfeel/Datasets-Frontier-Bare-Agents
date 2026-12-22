@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import concurrent.futures
 import ctypes
 import json
 import os
@@ -170,11 +171,13 @@ def listed_skills(cmd: list[str], folder: Path, timeout: int = 120) -> list[str]
     pcmd[pcmd.index("--max-turns") + 1] = "1"
     if "--verbose" not in pcmd:
         pcmd.append("--verbose")
-    proc = subprocess.Popen(pcmd + ["Reply OK"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            text=True, encoding="utf-8", errors="replace", cwd=folder, env=env)
-    timer = threading.Timer(timeout, proc.kill)
-    timer.start()
+    # The whole tree: behind a claude.cmd shim, the real process would outlive a plain kill and hold stdout open.
+    tree = WorkerTree(pcmd + ["Reply OK"], folder, env, stderr=subprocess.DEVNULL)
+    proc = tree.proc
+    timer = threading.Timer(timeout, tree.kill)
     try:
+        timer.start()
+        proc.stdin.close()
         for line in proc.stdout:
             try:
                 event = json.loads(line)
@@ -184,9 +187,10 @@ def listed_skills(cmd: list[str], folder: Path, timeout: int = 120) -> list[str]
                 return [str(s) for s in event.get("skills") or []]
     finally:
         timer.cancel()
-        proc.kill()
+        tree.kill()
         proc.stdout.close()
         proc.wait()
+        tree.close()
     raise RuntimeError(f"could not read the skill list in {folder}")
 
 
@@ -196,6 +200,44 @@ def skills_to_hide(listed: list[str], keep: list[str]) -> list[str]:
     if missing:
         raise ValueError(f"--skill names not found in the folder: {', '.join(missing)} (listed: {', '.join(listed)})")
     return [s for s in listed if s not in keep]
+
+
+def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: int) -> list[list[str]]:
+    """Each folder's own skills to hide, in the order given, read at most 4 folders at a time.
+
+    The first failure stops every folder not yet started; it is raised once the ones already started have ended.
+    An interrupt stops the ones already started too."""
+    stop = threading.Event()
+    STOPPING.clear()
+
+    def check(folder: Path) -> list[str]:
+        if stop.is_set():
+            return []   # never used: the failure that set stop is raised below
+        try:
+            return skills_to_hide(listed_skills(cmd, folder), keep)
+        except BaseException:
+            stop.set()
+            raise
+
+    # POSIX: each discovery leads its own session, so these signals must stop it from here, as in run_all.
+    old_handlers = {}
+    if os.name != "nt" and threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            old_handlers[sig] = signal.signal(sig, _exit_on_signal)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(folders), 4)) as pool:
+            try:
+                futures = [pool.submit(check, folder) for folder in folders]
+                while concurrent.futures.wait(futures, timeout=0.1).not_done:   # short waits, so Ctrl+C gets through
+                    pass
+            except BaseException:   # leaving the pool waits for its threads, so stop what they run first
+                stop.set()
+                kill_all_trees()
+                raise
+    finally:
+        for sig, handler in old_handlers.items():
+            signal.signal(sig, handler)
+    return [f.result() for f in futures]
 
 
 def hide_skills(folder: Path, names: list[str]) -> None:
@@ -290,10 +332,10 @@ class WorkerTree:
     Windows: the worker goes into its own kill-on-close job object. POSIX: it leads its own session, and its
     process group is killed. A timed-out agent's scripts kept running for hours without this."""
 
-    def __init__(self, args: list[str], cwd: Path, env: dict):
+    def __init__(self, args: list[str], cwd: Path, env: dict, stderr: int = subprocess.PIPE):
         extra = {} if os.name == "nt" else {"start_new_session": True}
         self.lock = threading.Lock()
-        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8",
                                      errors="replace", cwd=cwd, env=env, **extra)
         self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
         with _LIVE_LOCK:
@@ -728,9 +770,10 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
                             ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
     if keep:
         try:
-            for folder in folders:
-                hide_skills(folder, skills_to_hide(listed_skills(cmd, folder), keep))
-        except (RuntimeError, ValueError) as e:
+            hidden = discover_hidden(cmd, folders, keep, a.jobs)   # every folder passes before any is written
+            for folder, names in zip(folders, hidden):
+                hide_skills(folder, names)
+        except (OSError, RuntimeError, ValueError) as e:
             print(f"run_tool_worker: no worker started: {e}", file=sys.stderr)
             return 5
         print(f"run_tool_worker: skills kept: {', '.join(keep)}; all others switched off in each folder's "

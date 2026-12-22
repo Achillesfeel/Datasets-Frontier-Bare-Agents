@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,8 @@ Only replacement may be an empty string, for deletion."""
 FIELDS = ("status", "answer", "evidence", "proposed_edits", "missing_context", "uncertainties")
 FIELD_TYPES = {"answer": str, "evidence": list, "proposed_edits": list, "missing_context": list, "uncertainties": list}
 STATUSES = ("complete", "needs_context", "cannot_answer")
+JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)\n```", re.DOTALL | re.IGNORECASE)
+MAX_JSON_DEPTH = 64              # the contract itself needs 3
 MAX_OVERHEAD = 3000
 DEFAULT_MAX_OUTPUT = 32000
 DEFAULT_TIMEOUT = 900            # was 1800: a hung agent held its slot for half an hour; no good recorded run needed more than 662 s
@@ -72,14 +75,43 @@ def oneshot_cmd(model: str, budget: float | None, effort: str | None, system: st
 
 
 def parse_answer(text: str, warnings: list[str]) -> dict | None:
-    """The answer as one JSON object (a code fence around it is stripped, with a warning), or None."""
+    """The answer as one JSON object (one closed code fence around all of it is stripped, with a warning), or None.
+    Any other fence, a duplicate key, a number that is not finite, or nesting deeper than MAX_JSON_DEPTH also
+    gives None, with a warning that says why."""
+    def reject(reason: str):
+        warnings.append(f"answer rejected: {reason}")
+        raise ValueError(reason)
+
+    def unique(pairs: list[tuple]) -> dict:
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                reject(f"duplicate JSON key {key[:40]!r}")
+            obj[key] = value
+        return obj
+
+    def finite(number: str) -> float:
+        value = float(number)  # 1e999 is valid JSON but overflows to infinity
+        return value if math.isfinite(value) else reject(f"number {number[:40]} is not finite")
+
     s = text.strip()
-    if s.startswith("```"):
-        warnings.append("agent wrapped its JSON in a code fence; stripped it")
-        s = s.split("\n", 1)[1] if "\n" in s else ""
-        s = s.rsplit("```", 1)[0].strip()
     try:
-        obj = json.loads(s)
+        if s.startswith("```"):
+            fence = JSON_FENCE.fullmatch(s)
+            if fence is None:
+                reject("its code fence is not one closed JSON fence around the whole answer")
+            warnings.append("agent wrapped its JSON in a code fence; stripped it")
+            s = fence.group(1)
+        obj = json.loads(s, object_pairs_hook=unique, parse_float=finite, parse_constant=finite)
+        level = [obj]
+        for _ in range(MAX_JSON_DEPTH):
+            level = [child for item in level if isinstance(item, (dict, list))
+                     for child in (item.values() if isinstance(item, dict) else item)]
+        if any(isinstance(item, (dict, list)) for item in level):
+            reject(f"JSON nested deeper than {MAX_JSON_DEPTH} levels")
+    except RecursionError:  # the decoder itself gives up on extreme nesting
+        warnings.append(f"answer rejected: JSON nested deeper than {MAX_JSON_DEPTH} levels")
+        return None
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None

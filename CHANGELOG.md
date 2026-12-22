@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.2
+
+- Discover requested skills in up to four folders at a time. Validate all lists before writing overrides and stop child processes on exit.
+- Reject ambiguous JSON in one-shot contracts and account for partial or duplicated billing records before any further stage.
+- Pair the examples with Prefetch 1.9.2.
+
 ## 2.5.1
 
 Use `datasets-frontier-bare-agents` for the plugin and its skill. Repository links, examples and checks now use the Datasets Frontier names. Existing Python file names and job fields still work.

@@ -134,7 +134,7 @@ Test a known line first, without starting an agent.
 python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the status label"
 ```
 
-- Continue only if the output starts with `CONFIRMED`. For an exact line, look for `on that exact line`. A same-size edit with an unchanged modification time can leave the holder out of date. Check the file on disk if in doubt.
+- Continue only if the output starts with `CONFIRMED`. For an exact line, look for `on that exact line`. Prefetch 1.9.2 re-reads the source for confirmation. Restart an older holder or check the file directly after an edit that preserves size and modification time.
 - Add `--live-index "INDEX" --bridge "BRIDGE"` to a run from `w1`. Later stages do not use it. The two options go together, and both paths must exist.
 - Trust the bridge code first. It runs with your permissions.
 - A dead index can stop the run with exit 5 after reader spending.
