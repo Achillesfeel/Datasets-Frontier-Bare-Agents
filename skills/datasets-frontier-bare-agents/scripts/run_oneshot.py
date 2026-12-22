@@ -15,13 +15,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,7 +47,7 @@ Only replacement may be an empty string, for deletion."""
 FIELDS = ("status", "answer", "evidence", "proposed_edits", "missing_context", "uncertainties")
 FIELD_TYPES = {"answer": str, "evidence": list, "proposed_edits": list, "missing_context": list, "uncertainties": list}
 STATUSES = ("complete", "needs_context", "cannot_answer")
-JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)\n```", re.DOTALL | re.IGNORECASE)
+JSON_FENCE = bare.JSON_FENCE
 MAX_JSON_DEPTH = 64              # the contract itself needs 3
 MAX_OVERHEAD = 3000
 DEFAULT_MAX_OUTPUT = 32000
@@ -112,9 +111,26 @@ def parse_answer(text: str, warnings: list[str]) -> dict | None:
     except RecursionError:  # the decoder itself gives up on extreme nesting
         warnings.append(f"answer rejected: JSON nested deeper than {MAX_JSON_DEPTH} levels")
         return None
+    except json.JSONDecodeError as exc:
+        warnings.append(f"answer rejected: not valid JSON ({exc})")
+        return None
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
+
+
+def recover_contract(text: str, packet: str) -> tuple[dict, list[str]] | None:
+    """(object, warnings) when the answer holds exactly one JSON object inside prose and that object passes every
+    strict rule and the contract; None otherwise. Only called after the strict parse has failed."""
+    form, _, start, end = bare.find_answer_object(text)
+    if form != "embedded":
+        return None
+    warnings: list[str] = []
+    obj = parse_answer(text[start:end], warnings)
+    if obj is None or check_contract(obj, packet, warnings):
+        return None
+    prose = len(text.strip()) - (end - start)
+    return obj, [f"valid contract object found at offset {start} with {prose} chars of prose around it"] + warnings
 
 
 def check_contract(obj: dict | None, packet: str, warnings: list[str]) -> list[str]:
@@ -271,7 +287,8 @@ def probe(cmd: list[str], env: dict, timeout: int) -> dict:
     return check
 
 
-def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, timeout: int, contract: bool = False) -> dict:
+def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, timeout: int, contract: bool = False,
+            accept_embedded: bool = False) -> dict:
     row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, [])}
     try:
         body = packet.read_text(encoding="utf-8-sig", errors="replace")
@@ -286,8 +303,7 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
                                "is the most for source code, and about 1.3 MB for notes, tables or logs); split the packet"}
     start = time.time()
     try:
-        proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, env=env, cwd=out.parent)
+        proc = bare.run_tree(cmd, input=prompt, timeout=timeout, env=env, cwd=out.parent)
     except subprocess.TimeoutExpired:
         return row | {"error": f"timed out after {timeout}s", "seconds": round(time.time() - start, 1)}
     models = []
@@ -299,7 +315,7 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         row["answer_bytes"] = len(text.encode("utf-8"))
     if result is None:
         detail = (proc.stderr.strip() or proc.stdout.strip())[-300:]
-        return row | {"error": f"no result (exit {proc.returncode}): {detail}", "limit_hit": bool(LIMIT_PATTERN.search(detail))}
+        return row | {"error": f"no result (exit {proc.returncode}): {detail}", "limit_hit": bare.limit_hit(proc.stderr, proc.stdout)}
     usage = result.get("usage") or {}
     row |= {"input_tokens": tokens_in(result), "output_tokens": int(usage.get("output_tokens") or 0),
             "turns": result.get("num_turns"),
@@ -318,6 +334,16 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         errors = check_contract(obj, body, warnings)
         row["contract"] = {"ok": not errors, "errors": errors, "warnings": warnings,
                            "status": obj["status"] if not errors else None}
+        found = recover_contract(text, body) if obj is None else None
+        if found:   # never repaired silently: kept beside the answer, and accepted only with --accept-embedded-json
+            saved = out.with_name(out.name.removesuffix(".answer.md") + ".recovered.json")
+            saved.write_text(json.dumps(found[0], ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            warnings += found[1]
+            row["contract"] |= {"recoverable": True, "recovered_file": str(saved)}
+            if accept_embedded:
+                warnings.append(f"accepted the embedded object with --accept-embedded-json (strict check: {'; '.join(errors)})")
+                row["contract"] |= {"ok": True, "errors": [], "recovered": True, "status": found[0]["status"]}
+                errors = []
         if errors:
             return row | {"error": "; ".join(errors)}
     row["ok"] = True
@@ -340,6 +366,9 @@ def arguments(argv):
     ap.add_argument("--contract", action="store_true",
                     help="The answer must be one JSON object of the reader shape (status, answer, evidence, ...); "
                          "any other answer is an error")
+    ap.add_argument("--accept-embedded-json", action="store_true",
+                    help="With --contract: accept an answer holding exactly one valid contract object inside prose, "
+                         "marked recovered with a warning (default: a failed row marked recoverable)")
     ap.add_argument("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT,
                     help=f"The longest answer, in tokens (default {DEFAULT_MAX_OUTPUT:,})")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
@@ -357,6 +386,8 @@ def arguments(argv):
             ap.error("empty prompt file")
     except (ValueError, OSError) as exc:
         ap.error(str(exc))
+    if a.accept_embedded_json and not a.contract:
+        ap.error("--accept-embedded-json needs --contract")
     return ap, a, steps
 
 
@@ -435,6 +466,10 @@ def summarise(a, rows, total, say):
     if a.contract:
         counts = {s: sum(r.get("contract", {}).get("status") == s for r in rows) for s in STATUSES}
         say("contract statuses " + json.dumps(counts))
+        held = sum(1 for r in rows if not r["ok"] and r.get("contract", {}).get("recoverable"))
+        if held:
+            say(f"{held} failed answer(s) hold one valid contract object inside prose, saved as NAME.recovered.json: "
+                "check them by hand before paying for a rerun (--accept-embedded-json accepts them in a run)")
     return good
 
 
@@ -460,17 +495,26 @@ def launch(a, packets, steps, jobs, ceiling):
     say(f"plan: {len(packets)} agent(s), model {a.model}, effort {a.effort or 'not set'}, no tools, {jobs} at a time, "
         f"up to ${a.budget_usd:g} each plus a ${bare.ONESHOT_PROBE_USD:g} probe (${ceiling:g} in all), answers in {out_dir}")
 
+    bare.STOPPING.clear()
     code = load_check(cmd, env, a, out_dir, say)
     if code:
         return code
 
     results, lock, stop = out_dir / "results.jsonl", threading.Lock(), threading.Event()
     rows: list[dict] = []
+    skipped: list[str] = []
 
     def job(packet: Path) -> None:
-        if stop.is_set():
+        if stop.is_set():   # still one row, so "rerun the rows with ok false" needs no hand work
+            row = {"packet": str(packet), "answer": str(out_dir / names[packet]), "ok": False, **receipt({}, []),
+                   "error": "not started: usage limit", "cost_usd": 0, "cost_known": True}
+            with lock:
+                skipped.append(packet.name)
+                rows.append(row)
+                with results.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(row) + "\n")
             return
-        row = run_one(cmd, env, steps, packet, out_dir / names[packet], a.timeout, a.contract)
+        row = run_one(cmd, env, steps, packet, out_dir / names[packet], a.timeout, a.contract, a.accept_embedded_json)
         if row.get("limit_hit"):
             stop.set()
         with lock:
@@ -482,9 +526,23 @@ def launch(a, packets, steps, jobs, ceiling):
                                   f"{row['output_tokens']:,} tok, {cost}" if row["ok"]
                                   else f"ERROR {row.get('error')}"))
 
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(job, packets))
+    with bare.exit_on_signals(), ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = []
+        try:
+            futures += [pool.submit(job, packet) for packet in packets]
+            for future in futures:
+                while wait([future], timeout=0.1).not_done:   # short waits, so Ctrl+C gets through
+                    pass
+                future.result()
+        except BaseException as exc:   # leaving the pool waits for its threads
+            pool.shutdown(wait=False, cancel_futures=True)   # nothing more is sent
+            if not isinstance(exc, Exception):   # interrupted: stop the running agents too
+                bare.kill_all_trees()
+            raise
     good = summarise(a, rows, len(packets), say)
+    if skipped:
+        say(f"{len(skipped)} packet(s) not started after the usage limit ({', '.join(skipped[:4])}"
+            f"{'...' if len(skipped) > 4 else ''}); each has a row with ok false in {results}")
     if stop.is_set():
         return 11
     return 0 if good == len(packets) else 10

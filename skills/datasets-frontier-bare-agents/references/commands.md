@@ -11,10 +11,11 @@
 | Step | Starts Claude | Authority |
 |---|---|---|
 | `calibrate.py`, `synthesis_check.py` | No | Free |
-| `run_oneshot.py --plan`, `workflow.py plan`, `run_chain.py dry` | No | Free |
+| `run_oneshot.py --plan`, `workflow.py plan`, `workflow.py brief` and `check` without `--execute`, `run_chain.py dry` | No | Free |
 | Prefetch packet building, `questions.py pack` and `check` | No | Free |
 | `run_oneshot.py` without `--plan` | Yes, a probe then agents | Confirm the approved ceiling |
 | `run_tool_worker.py` | Yes, possible skill discovery, a probe then agents | Check spend, tools and folders against approval |
+| `workflow.py brief` or `check` with `--execute` and `--cap-usd` | Yes, a probe then one call | Check the scope and total ceiling |
 | `workflow.py run` with `--execute` and `--cap-usd` | Yes | Check the scope and total ceiling |
 | `run_chain.py run` | Yes | Check the data, models, agent count and ceiling. See [chains](chains.md) |
 
@@ -41,6 +42,7 @@ python -I -B scripts/workflow.py plan "WORK/JOB.json"
 
 - Execution uses `run` in place of `plan`. It also needs `--execute` and a `--cap-usd` at or above the planned `ceiling_usd`.
 - The total covers writers, model checks, possible retries and one load probe per batch.
+- After a stop, set a fresh `output` and add `--reuse PRIOR_OUTPUT` to `plan` and `run`. Finished stages with unchanged inputs are not paid again. See [Resume after a stop](workflows.md#resume-after-a-stop).
 
 ## Choose a width
 
@@ -88,7 +90,7 @@ This cap fits up to three packets.
 - `--confirm-count` must equal the packet count above 10 packets. A plan does not need it.
 - `--cap-usd` refuses a batch over the limit before any probe.
 - `--max-output-tokens` defaults to 32,000.
-- `--timeout` defaults to 900 seconds per agent.
+- `--timeout` defaults to 900 seconds per agent. The load check gets the same limit, at most 300 seconds.
 - `--out-dir` defaults to `answers` beside the first packet.
 - `--pass-env NAME` passes one more environment variable. Repeat it as needed.
 
@@ -97,17 +99,21 @@ This cap fits up to three packets.
 - `--contract` requires one JSON object with `status`, `answer`, `evidence`, `proposed_edits`, `missing_context` and `uncertainties`.
 - Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
 - A cited file missing from the packet raises a warning, not a failure.
-- For `needs_context`, send a fresh agent a packet with only the missing material.
+- For `needs_context`, send a fresh agent a wider packet once: the original packet plus the missing material. Do not start a third pass.
 - Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
+- When the strict parse fails but the answer holds exactly one JSON object that passes the contract, the row stays failed with `"recoverable": true` in its contract result, and the object is saved as `<packet name>.recovered.json`. Check it before paying for a rerun.
+- `--accept-embedded-json` (with `--contract` only) accepts such an answer: the row is ok, marked `"recovered": true`, with a warning. Zero or two or more objects are never accepted.
 - Never use `--contract` for grouped questions. They return an array, and the launcher exits 2.
 
 ### Read the receipts
 
 - The probe must load at most 3,000 tokens. Its usage goes to `probes.jsonl`.
 - `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error.
+- After a usage limit, each packet that never started gets a row with `"ok": false` and the error `not started: usage limit`. Rerun the packets whose rows have `"ok": false`.
 - Each answer goes to `<packet name>.answer.md`. Duplicate names gain a folder name or number.
 - A failed row can still have a partial answer file. Check `"ok": true` first.
 - A timeout leaves the cost unknown.
+- A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the load check included. After Ctrl+C no further packet is sent.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
 - Measured: Haiku found 99 of 100 planted markers in packs from 0.5 to 2.3 MB of code, in 12 to 30 seconds each. Twelve of sixteen 2 MB packs of run notes were refused as too long (about 1.1 to 1.27 million tokens). Split in two, about 0.5 to 0.64 million tokens each, all 24 were read.
 - Both JSONL files append. Use a fresh `--out-dir` for each run.
@@ -128,7 +134,7 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - `{DIR}` and `{NAME}` in the task become the folder's path and name.
 - List each folder if your shell does not expand wildcards.
 - `--confirm-count` must equal the folder count above 10 folders.
-- `--effort` is optional. `--max-turns` defaults to 100 and `--timeout` to 2,700 seconds.
+- `--effort` is optional. `--max-turns` defaults to 100 and `--timeout` to 2,700 seconds. The load check gets the same limit, at most 300 seconds.
 - `--pulse-seconds` defaults to 120, accepts up to 3,600 and turns off at 0.
 - `--out` appends one row per worker. Create its parent folder first, because the launcher opens the file after the paid probe.
 - `--pass-env NAME` passes one more variable. The session's own variables never pass.
@@ -139,13 +145,17 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - The launcher passes your `PreToolUse` hooks to every worker and prints the group count. Stop if it reports none when you expect some.
 - A copied folder is not a sandbox. Tools such as Bash can reach outside it.
 - A doer that starts another launcher spends outside its own cap. Approve and cap that launch separately. See [skilled agents](skilled-agents.md).
-- A timeout, normal interruption or launcher exit stops each worker's process tree. After a forced kill on Linux or macOS, check for leftover processes.
+- A timeout, normal interruption or launcher exit stops each worker's process tree, the load check included. After a forced kill on Linux or macOS, check for leftover processes.
+
+Every worker's environment holds `BARE_AGENTS_WORKER=1`. A guard written for your own chat, such as one that makes a chat
+read a memory file before any other tool, can check for it and let workers through. Without that, the guard refuses
+each worker's first call and the worker either reads the file or stops.
 
 ### Add skills
 
 - `--skills on` loads each folder's `.claude/skills/`. The default is `off`.
 - `--skill FOLDER` copies one skill into every working folder and turns skills on. Repeat it for more.
-- With `--skill`, discovery checks each folder separately, up to four at a time within `--jobs`. It stops each discovery process tree at initialisation and validates every list before writing any skill overrides.
+- With `--skill`, discovery reads the skill list Claude Code gives in each folder, up to four at a time within `--jobs`. Folders with the same parent and byte-for-byte the same `.claude` content share one read, and stderr says how many were read. A folder with its own `.git`, a link in `.claude`, or settings other than `skillOverrides` always gets its own read. Discovery stops each discovery process tree at initialisation and validates every list before writing any skill overrides.
 - It then switches off every other listed skill in that working folder's `.claude/settings.json`. Your user settings stay unchanged.
 - Discovery runs before the probe, has a 120-second limit and sits outside the printed ceiling.
 - Working folders cannot sit inside each other when skills are on, or overlap a skill source.
@@ -157,6 +167,8 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - The probe must load at most 12,000 tokens, or 15,000 with skills on.
 - Each finished worker writes `result.json` and `stderr.txt` in its folder.
 - `--out` rows hold status, turns, report, cost, models, tool calls and refusals.
+- `answer_form` says where the report's one JSON object is: `whole`, `fence`, `embedded` (inside prose) or `null`. It does not change `ok`.
+- With `--json-answer` each row also holds the parsed object as `answer`. `answer_recovered` is `true` when a fence or prose around it was left out, and `answer_note` gives the count of characters dropped. Zero or several objects give no `answer`.
 - A refused tool call fails the worker unless it recovers with a successful final call.
 - Check the diff, new files and tests yourself. `"ok": true` does not prove the work is right.
 
@@ -164,8 +176,8 @@ These items lack a full receipt.
 
 - Skill discovery has no usage receipt.
 - The doer probe prints its cost to stderr but writes no file row.
-- A timed-out doer has an unknown cost and writes no new `result.json`. Ignore any older file there.
-- Work that never started has no row.
+- A timed-out doer has an unknown cost. Its `result.json` is rewritten with `"timed_out": true` and no report; what it wrote before the stop is kept as `partial_text`, with its `session_id` and models.
+- A doer folder that never started has no row. A one-shot packet skipped after a usage limit has one.
 
 ## Control a wide wave
 
@@ -248,7 +260,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 | 4 | Unreadable doer prompt, or `--per-key` without `--key-file` | Fix the input |
 | 5 | No `claude` on PATH, or a doer folder, count or skill discovery problem | Read the message, then fix it |
 | 10 | An agent failed, or a plan found an oversize packet | Rerun only failed work, or split the packet |
-| 11 | A usage, rate or model limit stopped new starts | Wait or choose an approved model, then run unfinished work |
+| 11 | A usage, rate or model limit, read from stderr or the CLI's error events and never from an answer, stopped new starts | Wait or choose an approved model, then run unfinished work |
 | 12 | The probe failed or loaded too much | Fix the login or find the extra context |
 | 129 or 143 | A hang-up or stop signal ended a doer launch on Linux or macOS | Check rows, then run unfinished folders |
 

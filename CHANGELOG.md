@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.6.0
+
+- New `workflow.py brief JOB.json` drafts a targeted brief in one capped call for the user to correct, and the new job key `brief_file` shows the confirmed brief beside the request in every prompt. Optional `brief_model` picks the drafting model.
+- New `workflow.py check JOB.json` drafts an acceptance check from the confirmed brief in one capped call, for the user to read before using it. The draft is never executed. Optional `check_model` picks the drafting model.
+- `workflow.py check` asks for one function `check(m)` and supplies the loader itself when every job file is a `.py` file with its own module name. `CHECK.draft.py` stays one standalone script. Other jobs keep the whole-script prompt, and the new job key `check_form` (`"function"` or `"script"`) forces a form.
+- New `gated` workflow recipe: the check runs free on the untouched files, one writer per rung of a model ladder, and a stronger model is paid for only after a failed check. No review stage. The check log goes to a repair only with `"share_check_output": true`. A check that cannot start stops the run before any paid call.
+- One-shot `--contract`: an answer with exactly one valid JSON object inside prose stays `ok: false`, gains `contract.recoverable` and a `NAME.recovered.json` beside it. `--accept-embedded-json` accepts it with a warning. Nothing is repaired silently.
+- Doer rows gain `answer_form` (`whole`, `fence`, `embedded` or `null`). `--json-answer` adds the parsed object as `answer`, with `answer_recovered` and `answer_note`. `ok` never changes.
+- A usage-limit stop is read only from stderr, an error result or an assistant API-error event. A `429` in a model's own text, in raw stream output or in a retry notice no longer stops a batch.
+- After a limit stop every packet that never started gets a row. A timed-out doer keeps its partial output and replaces an older `result.json`.
+- `run_chain.py` stops before paying reviewers and deciders when no writer produced an edit. Failed agents are named in the packets and the summary, and such a run exits 6 instead of 0. **Behaviour change: callers that treat only exit 0 as success will see these runs as failures.**
+- The stagger test reads the launcher's own start times, so machine load cannot fail it.
+- Every worker's environment holds `BARE_AGENTS_WORKER=1`, so a guard hook written for the user's own chat can let workers through.
+- With `--skill`, folders with the same parent and byte-for-byte the same `.claude` content share one skill discovery start instead of one each. Any other folder is still read itself.
+- `commands.md` and the full guide now give the same `needs_context` advice: one retry by a fresh agent with the original packet plus the missing material.
+- SKILL.md gives the measured route for a vague change: a brief the user has corrected, a check drafted by Opus or Sonnet (`check_model`; Haiku could not) for the user to read, then `gated` with a model ladder. Measured on 24 jobs run twice with a simulated user, with `stop_if_baseline_passes` and `share_check_output` set to `true` (both default to `false`): 47 of 48 correct, one stopped, no wrong patch delivered. Nobody read the drafted checks in any measured run. With the draft brief left unread, 48 runs gave 14 correct and 30 wrong patches.
+- `workflow.py plan` and `run` take an opt-in `--reuse PRIOR_OUTPUT`. A rerun into a fresh `output` keeps every finished stage whose inputs are identical (file bytes, request, brief, recipe, model, effort, prompt text and earlier evidence) and pays only for the rest. Reused stages are marked in `result.json` and `SUMMARY.md` and left out of the new cost. If reuse the plan relied on fails at run time, the run stops with exit 4 before paying for that stage.
+- In `review` and `adversarial`, a reader verdict of unchanged now runs the check once on the untouched files at no model cost. If it passes, no writer is called and the verdict goes to the reviewer as candidate `reader`. If it fails, the writer runs and is told what the check found. If it cannot start, the run ends with exit 4 before any writer is paid. The reader's brief reaches every reviewer, and `"stages": {"read": false}` drops the reader in `review`. **Behaviour change:** `selected` can now be `reader`.
+- Every `claude` start, the load-check probe included, is stopped as a whole process tree on `--timeout` or Ctrl+C, also behind an npm `claude.cmd` shim on Windows. A 5 second timeout used to wait 40 seconds for the agent. **Behaviour changes:** a probe that times out on a usage limit exits 11, not 12, and the doer's probe obeys a `--timeout` below 300 seconds. A signal already ignored stays ignored, so a batch under `nohup` outlives its terminal. The POSIX branch is written but was not run on this Windows PC.
+- `workflow.py brief` accepts a job without `check`, as `workflow.py check` does. `plan` and `run` still require it.
+- `workflow.py check` treats an `UNDECIDED:` first line as undecided in any case and behind `#`, `*`, backticks or spaces. Such a reply was saved as a check that could pass everything.
+- Shared skill discovery recognises `.claude/settings.json` and `settings.local.json` in any letter case, so folders whose settings hold more than `skillOverrides` are never grouped.
+- `workflow.py check`, `plan` and `run` exit 2 before any model call when a line of `brief_file` still ends with a question mark. The new job key `allow_unconfirmed_brief` set to `true` goes on and records `unconfirmed_brief_lines` in the plan and `result.json`. **Behaviour change: a confirmed brief that keeps such a line is now refused.** `workflow.py brief` says how many lines are marked.
+
 ## 2.5.2
 
 - Discover requested skills in up to four folders at a time. Validate all lists before writing overrides and stop child processes on exit.

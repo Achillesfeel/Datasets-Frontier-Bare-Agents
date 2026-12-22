@@ -10,7 +10,7 @@
 | Step | Cost and authority | Success |
 |---|---|---|
 | `dry` | Free, writes nothing | Exit 0 and a printed plan |
-| `run` | Paid, needs approval for data, models, agent count and ceiling | Exit 0 and a complete `final/SUMMARY.md` |
+| `run` | Paid, needs approval for data, models, agent count and ceiling | Exit 0 and a complete `final/SUMMARY.md`. Exit 6 also writes `final/`, with the failed agents named in the summary |
 | `apply` | No model cost, needs separate approval to edit the target | Exit 0 and every edit marked `applied` in `final/APPLY.md` |
 
 - `run` sends the listed files and rules to the models.
@@ -58,7 +58,7 @@ python -I -B scripts/run_chain.py dry "JOB/chain.json"
 python -I -B scripts/run_chain.py run "JOB/chain.json" --cap-usd 2.20
 ```
 
-- Check that every tier shows `1/1 answered`.
+- Check that every tier shows `1/1 answered`. On a file with no faults, w3 and w4 start no agent and say why.
 - Read `final/A-FINAL.md` and `final/A-edits.json`. Entries under `dropped` will not be applied.
 
 **3. Apply after separate edit approval**
@@ -80,9 +80,9 @@ python -I -B scripts/run_chain.py apply "JOB/chain.json" --target "JOB/worktree"
 | `w4` deciders | One per workflow | Rechecks edits and requires a report |
 
 - Lens 1 checks the rules. Lens 2 checks file agreement for readers and usability for reviewers.
-- Readers, writers and reviewers can partly fail while the chain continues. Exit 0 does not prove they all answered.
+- Readers, writers and reviewers can partly fail while the chain continues. It then exits 6, and the next tier's packet names each failed agent.
 - Every decider must succeed, or the script publishes no decisions.
-- Later tiers still run and cost money when readers find nothing.
+- A workflow whose writers produced no edits starts no reviewer and no decider. Its `final/` report lists the writers' notes.
 
 ## Set the config
 
@@ -165,6 +165,7 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 | 3 | Over the cap, no agents started |
 | 4 | Launcher failed, no answers succeeded or decisions were incomplete |
 | 5 | Live index unavailable |
+| 6 | Chain completed and `final/` is written, but one or more agents failed in this run. A later `run w2` that resumes after such a failure exits 0; the failure markers stay in its packets |
 
 - Read `STOPPED.md` and the stage's `launch.log`. The chain does not retry stages itself.
 - Reconcile any `in_flight` entry in `progress.json` with `spend.jsonl` before retrying.

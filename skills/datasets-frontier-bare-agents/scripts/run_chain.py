@@ -51,7 +51,9 @@ directory must hold the source root's files at the same relative paths. The brid
 every pick asked in this process; a bridge that cannot be imported safely runs as one process a pick.
 
 Exit codes: 0 done; 1 apply left one or more edits out; 2 bad usage or config; 3 over the cap, nothing started;
-4 no successful answers, failed launcher or incomplete deciders; 5 the live index is not live.
+4 no successful answers, failed launcher or incomplete deciders; 5 the live index is not live;
+6 the chain ran to its end and final/ is written, but one or more readers, writers or reviewers failed.
+A workflow whose writers produced no edits starts no reviewer and no decider.
 Results go in the output folder: w1..w4 (packets, answers, launch.log, picks.json, edits.json) and final/
 (SUMMARY.md, <workflow>-edits.json, <workflow>-FINAL.md, APPLY.md).
 """
@@ -384,7 +386,9 @@ class Chain:
             files += [folder / f"{w}-{suffix}" for w in self.wf for suffix in ("edits.json", "FINAL.md")]
         else:
             files = list((folder / "answers").glob("*.answer.md"))
-            files.append(folder / "answers/results.jsonl")
+            # A stage with no packets (nothing to review or decide) starts no launcher and has no receipts.
+            if (folder / "answers/results.jsonl").exists() or any((folder / "packets").glob("*.md")):
+                files.append(folder / "answers/results.jsonl")
             if stage in ("w1", "w2"):
                 files.append(folder / ("picks.json" if stage == "w1" else "edits.json"))
         hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
@@ -486,7 +490,8 @@ class Chain:
                "--budget-usd", str(t["budget_usd"]), "--out-dir", str(d / "answers")]
         if n > 10:
             cmd += ["--confirm-count", str(n)]
-        ceiling, _ = self.ceiling([stage])
+        # The packets actually written: fewer than planned when some workflows had nothing to review or decide.
+        ceiling = Decimal(str(t["budget_usd"])) * n + self.overhead
         if self.builtin:
             cmd += ["--cap-usd", str(ceiling)]
         self.progress["in_flight"] = dict(stage=stage, agents=n, ceiling_usd=str(ceiling),
@@ -522,7 +527,7 @@ class Chain:
         print(line, flush=True)
         self.stat.append(line)
         if stage == "w4" and (ok != n or len(rows) != n or rc == 10):
-            absent = sorted(self.wf.keys() - self.successful_stems[stage])
+            absent = sorted({p.stem for p in (d / "packets").glob("*.md")} - self.successful_stems[stage])
             raise Stop(4, f"incomplete deciders: {', '.join(absent) or 'inconsistent receipts'}")
         if rc not in OK_EXITS or not ok:
             print((d / "launch.log").read_text(encoding="utf-8", errors="replace")[-1500:])
@@ -540,6 +545,13 @@ class Chain:
             return ""
         p = self.out / stage / "answers" / f"{stem}.answer.md"
         return p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if p.exists() else ""
+
+    def failed(self, stage, stem):
+        """A packet went out for this stem and no accepted answer came back: its silence is not evidence."""
+        if not (self.out / stage / "packets" / f"{stem}.md").is_file():
+            return False
+        self.answer(stage, stem)
+        return stem not in self.successful_stems.get(stage, set())
 
     # -- the pick check
     def locate(self, s, path, line, words):
@@ -660,9 +672,12 @@ class Chain:
     def w2(self):
         picks = self.load("w1/picks.json")
         task = T_WRITE.replace("{editable}", ", ".join(self.editable))
+        readers = range(1, self.tiers["readers"]["lenses"] + 1)
         for s in self.slices:
-            pl = "\n".join(" @@ ".join(str(p[k]) for k in ("id", "path", "line", "words", "rule", "why"))
-                           for p in picks.get(s, [])) or "(the readers flagged nothing here)"
+            gaps = [f"(reader lens {lens} failed on this slice and flagged nothing because it did not answer: "
+                    f"read the files yourself for that lens)" for lens in readers if self.failed("w1", f"{s}-{lens}")]
+            pl = "\n".join([" @@ ".join(str(p[k]) for k in ("id", "path", "line", "words", "rule", "why"))
+                            for p in picks.get(s, [])] + gaps) or "(the readers flagged nothing here)"
             put(self.out / "w2/packets" / f"{s}.md",
                 f"# TASK\n{task}\n\n# RULES\n{self.rules}\n\n# PICKS\n{pl}\n\n# FILES\n{self.files_block(s)}\n")
         self.oneshot("w2", len(self.slices))
@@ -673,6 +688,9 @@ class Chain:
             for i, e in enumerate(good, 1):
                 e["id"] = f"E-{s}-{i:02d}"
             lines = [l.strip() for l in a.split("\n")]
+            if self.failed("w2", s):
+                lines.insert(0, f"NOTE @@ {', '.join(self.slices[s])} @@ - @@ the writer for slice {s} failed: these "
+                                f"files were not judged, so no edits here does not mean they are clean")
             out[s] = {"edits": good, "dropped": dropped, "notes": [l for l in lines if l.startswith("NOTE")],
                       "real": sum(1 for l in lines if l.startswith("VERDICT") and re.search(r"@@\s*REAL", l)),
                       "not": sum(1 for l in lines if l.startswith("VERDICT") and re.search(r"@@\s*NOT", l))}
@@ -681,19 +699,35 @@ class Chain:
         self.stat.append(f"    picks judged real {t('real')}, not {t('not')}; edits that fit their file {t('edits')}, "
                          f"thrown out {t('dropped')}; notes {t('notes')}")
 
+    def review(self, w, lens):
+        stem = f"{w}-{lens}"
+        if not (self.out / "w3/packets" / f"{stem}.md").is_file():
+            return "(no reviewer was started for this workflow: the writers produced no edits to review)"
+        if self.failed("w3", stem):
+            return "(this reviewer failed: no verdicts; treat every edit as unreviewed by this lens)"
+        return self.answer("w3", stem)
+
     def edit_blocks(self, ed, w):
         return "\n".join(self.shown(e) for s in self.wf[w] for e in ed[s]["edits"]) or "(no edits)"
+
+    def with_edits(self, ed, w, dropped=False):
+        return any(ed[s]["edits"] or (dropped and ed[s]["dropped"]) for s in self.wf[w])
 
     def w3(self):
         ed = self.load("w2/edits.json")
         lenses = range(1, self.tiers["reviewers"]["lenses"] + 1)
-        for w in self.wf:
+        todo = [w for w in self.wf if self.with_edits(ed, w)]
+        for w in todo:
             for lens in lenses:
                 put(self.out / "w3/packets" / f"{w}-{lens}.md",
                     f"# TASK\n{T_REVIEW[lens]}\n\n# RULES\n{self.rules}\n\n# EDITS\n{self.edit_blocks(ed, w)}\n")
-        self.oneshot("w3", len(lenses) * len(self.wf))
+        idle = [w for w in self.wf if w not in todo]
+        if idle:
+            self.stat.append(f"w3: no reviewer started for workflow {', '.join(idle)}: the writers produced no edits to review")
+        if todo:
+            self.oneshot("w3", len(lenses) * len(todo))
         c = {"ACCEPT": 0, "AMEND": 0, "REJECT": 0}
-        for w in self.wf:
+        for w in todo:
             for lens in lenses:
                 for m in re.findall(r"(?m)^REVIEW\s*@@[^@]*@@\s*(ACCEPT|AMEND|REJECT)", self.answer("w3", f"{w}-{lens}")):
                     c[m] += 1
@@ -704,18 +738,30 @@ class Chain:
         ed = self.load("w2/edits.json")
         task = T_DECIDE.replace("{editable}", ", ".join(self.editable))
         lenses = range(1, self.tiers["reviewers"]["lenses"] + 1)
-        for w in self.wf:
+        todo = [w for w in self.wf if self.with_edits(ed, w, dropped=True)]
+        for w in todo:
             notes = "\n".join(n for s in self.wf[w] for n in ed[s]["notes"]) or "(none)"
             thrown = "\n".join(f"{d['id']} ({d['path']}, line {d['line']}, {d['rule']}): {d['why']} -- thrown out: {d['dropped']}\n"
                                f"--- before\n{d['before']}\n--- after\n{d['after']}\n"
                                for s in self.wf[w] for d in ed[s]["dropped"]) or "(none)"
-            reviews = "".join(f"# REVIEW {lens}\n{self.answer('w3', f'{w}-{lens}')}\n\n" for lens in lenses)
+            reviews = "".join(f"# REVIEW {lens}\n{self.review(w, lens)}\n\n" for lens in lenses)
             put(self.out / "w4/packets" / f"{w}.md",
                 f"# TASK\n{task}\n\n# RULES\n{self.rules}\n\n# EDITS\n{self.edit_blocks(ed, w)}\n\n{reviews}"
                 f"# NOTES\n{notes}\n\n## Edits a script threw out\n{thrown}\n")
-        self.oneshot("w4", len(self.wf))
+        if todo:
+            self.oneshot("w4", len(todo))
         staged = self.out / "w4/decisions"
         for w in self.wf:
+            if w not in todo:
+                # Nothing to decide: no decider is paid, and the report carries the notes forward.
+                notes = [n for s in self.wf[w] for n in ed[s]["notes"]]
+                dump(staged / f"{w}-edits.json", {"edits": [], "dropped": []})
+                put(staged / f"{w}-FINAL.md", "kept 0, changed 0, dropped 0, added 0\n"
+                    "No decider was started: the writers produced no edits for this workflow, so there was nothing "
+                    "to review or decide.\n\nFor the owner (notes from the writers):\n"
+                    + ("\n".join(f"- {n}" for n in notes) or "(none)") + "\n")
+                self.stat.append(f"    workflow {w}: no decider started, no edits to decide; {len(notes)} notes in the report")
+                continue
             parts = re.split(r"(?m)^=== FINAL[ \t]*$", self.answer("w4", w))
             if len(parts) != 2 or not parts[1].strip():
                 raise Stop(4, f"missing or incomplete final report for workflow {w}")
@@ -756,10 +802,12 @@ class Chain:
         except Stop as stop:
             self.summary(stop.why, stopped=True)
             raise
-        self.summary("the chain ran to its end")
+        failed = sum(r["agents"] - r["answered"] for r in self.spend)
+        self.summary(f"the chain ran with {failed} failed agent{'s' * (failed != 1)}; their silence is not "
+                     f"evidence" if failed else "the chain ran to its end")
         self.progress["completed"]["final"] = self.fingerprint("final")
         self.save_progress()
-        return 0
+        return 6 if failed else 0
 
     def dry(self, start="w1"):
         self.snap = self.src

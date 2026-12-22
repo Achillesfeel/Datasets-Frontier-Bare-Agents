@@ -209,7 +209,7 @@ def test_incomplete_text_kept_but_failed(tmp_path, monkeypatch, reason):
         },
     }
     proc = subprocess.CompletedProcess([], 0, events(message, RESULT | {"result": "partial"}), "")
-    monkeypatch.setattr(reader.subprocess, "run", lambda *a, **k: proc)
+    monkeypatch.setattr(reader.bare, "run_tree", lambda *a, **k: proc)
     monkeypatch.setattr(worker, "run_tree", lambda *a, **k: proc)
     rows = [reader.run_one([], {}, "task", packet, output, 3), worker.run_one([], tmp_path, "task", 3)]
     assert output.read_text() == "partial" and rows[1]["report"] == "partial"
@@ -290,7 +290,7 @@ def test_reported_models_and_unknown_probe_cost(tmp_path, monkeypatch):
         assert cmd[0] == "fixture/claude.cmd"
         return subprocess.CompletedProcess(cmd, 0, events(answer, RESULT), "")
 
-    monkeypatch.setattr(reader.subprocess, "run", process)
+    monkeypatch.setattr(reader.bare, "run_tree", process)
     assert reader.main(reader_args(tmp_path)) == 0
     for name in ("results", "probes"):
         meta = json.loads((tmp_path / "answers" / (name + ".jsonl")).read_bytes())
@@ -302,7 +302,7 @@ def test_no_result_retains_text_without_success(tmp_path, monkeypatch):
     (tmp_path / "one.md").write_text("input")
     answer = {"type": "assistant", "message": {"content": [{"type": "text", "text": "unfinished"}]}}
     proc = subprocess.CompletedProcess([], 0, events(answer), "")
-    monkeypatch.setattr(reader.subprocess, "run", lambda *a, **k: proc)
+    monkeypatch.setattr(reader.bare, "run_tree", lambda *a, **k: proc)
     monkeypatch.setattr(worker, "run_tree", lambda *a, **k: proc)
     output = tmp_path / "answer.md"
     shot = reader.run_one([], {}, "task", tmp_path / "one.md", output, 3)

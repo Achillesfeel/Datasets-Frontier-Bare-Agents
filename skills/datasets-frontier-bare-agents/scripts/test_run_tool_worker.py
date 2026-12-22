@@ -246,3 +246,53 @@ def test_limit_hit_stops_further_starts(monkeypatch, capsys, tmp_path):
     base[base.index("--jobs") + 1] = "1"
     code, err = _main(monkeypatch, capsys, *base)
     assert code == 11 and len(started) == 1 and "stopped on a limit, 2 not started" in err, err
+
+
+def _stream(*events):
+    return "\n".join(json.dumps(e) for e in events)
+
+
+def test_reveals_bug_a_doer_saying_429_stops_the_wave(monkeypatch, capsys, tmp_path):
+    # B1-3: a doer stopped at max turns; its own last text, copied into the result, mentions 429. Not a limit.
+    started = []
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
+    out = _stream({"type": "assistant", "message": {"content": [{"type": "text", "text": "Added backoff for 429 and quota"}]}},
+                  {"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": 100})
+
+    def fake_run(*a, **k):
+        started.append(1)
+        return type("P", (), {"stdout": out, "stderr": "", "returncode": 1})()
+
+    monkeypatch.setattr(tw, "run_tree", fake_run)
+    base = _base(tmp_path, 3)
+    base[base.index("--jobs") + 1] = "1"
+    code, err = _main(monkeypatch, capsys, *base)
+    assert code == 10 and len(started) == 3, err
+
+
+def test_a_limit_on_doer_stderr_still_stops(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
+    monkeypatch.setattr(tw, "run_tree", lambda *a, **k: type("P", (), {"stdout": "", "stderr": "Claude usage limit reached",
+                                                                       "returncode": 1})())
+    base = _base(tmp_path, 2)
+    base[base.index("--jobs") + 1] = "1"
+    code, err = _main(monkeypatch, capsys, *base)
+    assert code == 11 and "1 not started" in err, err
+
+
+@pytest.mark.parametrize("report, form", [
+    ('{"verdict": "works"}', "whole"),
+    ('I used the skill.\n```json\n{"verdict": "works"}\n```\nDone.', "embedded"),
+    ("VERDICT: WORKS", None),
+])
+def test_reveals_bug_row_does_not_say_where_the_json_answer_is(monkeypatch, capsys, tmp_path, report, form):
+    # B1-6: additive field only; pass or fail is unchanged.
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
+    reply = {"is_error": False, "result": report, "num_turns": 3, "total_cost_usd": 0.5}
+    monkeypatch.setattr(tw, "run_tree", lambda *a, **k: type("P", (), {"stdout": json.dumps(reply), "stderr": "",
+                                                                       "returncode": 0})())
+    out = tmp_path / "o.jsonl"
+    code, err = _main(monkeypatch, capsys, *_base(tmp_path), "--out", str(out))
+    row = json.loads(out.read_text())
+    assert code == 0 and row["ok"] and row["report"] == report
+    assert "answer_form" in row and row["answer_form"] == form

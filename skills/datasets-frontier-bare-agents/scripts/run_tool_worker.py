@@ -15,12 +15,12 @@ from __future__ import annotations
 import argparse
 import collections
 import concurrent.futures
-import ctypes
+import hashlib
 import json
 import os
 import re
 import shutil
-import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bare  # noqa: E402
 from bare import CONFIRM_ABOVE, EFFORTS, LIMIT_PATTERN, MAX_JOBS, MODELS, check_model, load_tokens  # noqa: E402,F401
+from bare import STOPPING, WorkerTree, _WARNED, kill_all_trees, run_tree, warn_once  # noqa: E402
 
 from run_oneshot import incomplete, receipt  # noqa: E402
 
@@ -41,6 +42,7 @@ SYSTEM_PROMPT = ("You are a bare worker in a throwaway folder. Do the task in th
 NAMED_SKILLS = (" The task names these skills: {names}. Start any of them that fits without asking first; "
                 "every other question or limit in a skill still holds.")
 PASS_ENV: list[str] = []   # from --pass-env
+OPTIONS = {"json_answer": False}   # from --json-answer
 
 
 def worker_env(extra: list[str] | None = None) -> dict[str, str]:
@@ -202,9 +204,46 @@ def skills_to_hide(listed: list[str], keep: list[str]) -> list[str]:
     return [s for s in listed if s not in keep]
 
 
-def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: int) -> list[list[str]]:
-    """Each folder's own skills to hide, in the order given, read at most 4 folders at a time.
+def skill_set_key(folder: Path, keep: list[str]):
+    """Folders with equal keys list the same skills: same parent folder and byte for byte the same .claude tree.
 
+    Whatever could make two such folders differ gives the folder itself, so it is never grouped: a kept skill that
+    is not on disk, a repository of its own, a link, a setting besides skillOverrides, or a file that cannot be read."""
+    root = folder / ".claude"
+    tree = []
+
+    def read(path: Path) -> None:
+        info = path.lstat()
+        # Windows junctions are not symlinks to Python, but they are reparse points.
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("a link")
+        name = path.relative_to(root).as_posix()
+        if stat.S_ISDIR(info.st_mode):
+            tree.append((name, None))
+            for child in sorted(path.iterdir()):
+                read(child)
+        elif stat.S_ISREG(info.st_mode):
+            data = path.read_bytes()
+            # casefold: Windows opens Settings.json as settings.json
+            if name.casefold() in ("settings.json", "settings.local.json") and set(json.loads(data)) - {"skillOverrides"}:
+                raise ValueError("other settings")   # a plugin, for one, can be installed for a single path
+            tree.append((name, hashlib.sha256(data).hexdigest()))
+        else:
+            raise ValueError("not a plain file")
+
+    try:
+        if os.path.lexists(folder / ".git") or not all((root / "skills" / k / "SKILL.md").is_file() for k in keep):
+            return folder
+        read(root)
+    except (OSError, ValueError, TypeError):
+        return folder
+    return folder.parent, tuple(tree)
+
+
+def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: int) -> list[list[str]]:
+    """Each folder's skills to hide, in the order given, read at most 4 folders at a time.
+
+    Folders that hold the same skill set (skill_set_key) share one start of claude; any other folder gets its own.
     The first failure stops every folder not yet started; it is raised once the ones already started have ended.
     An interrupt stops the ones already started too."""
     stop = threading.Event()
@@ -219,25 +258,27 @@ def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: 
             stop.set()
             raise
 
+    keys = [skill_set_key(folder, keep) for folder in folders]
+    first = {}   # key -> the first folder that has it, the one that is read
+    for key, folder in zip(keys, folders):
+        first.setdefault(key, folder)
+
     # POSIX: each discovery leads its own session, so these signals must stop it from here, as in run_all.
-    old_handlers = {}
-    if os.name != "nt" and threading.current_thread() is threading.main_thread():
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            old_handlers[sig] = signal.signal(sig, _exit_on_signal)
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(folders), 4)) as pool:
-            try:
-                futures = [pool.submit(check, folder) for folder in folders]
-                while concurrent.futures.wait(futures, timeout=0.1).not_done:   # short waits, so Ctrl+C gets through
-                    pass
-            except BaseException:   # leaving the pool waits for its threads, so stop what they run first
-                stop.set()
-                kill_all_trees()
-                raise
-    finally:
-        for sig, handler in old_handlers.items():
-            signal.signal(sig, handler)
-    return [f.result() for f in futures]
+    with (bare.exit_on_signals(),
+          concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(first), 4)) as pool):
+        try:
+            futures = {key: pool.submit(check, folder) for key, folder in first.items()}
+            while concurrent.futures.wait(futures.values(), timeout=0.1).not_done:   # short waits, so Ctrl+C gets through
+                pass
+        except BaseException:   # leaving the pool waits for its threads, so stop what they run first
+            stop.set()
+            kill_all_trees()
+            raise
+    lists = {key: f.result() for key, f in futures.items()}
+    if len(first) < len(folders):
+        print(f"run_tool_worker: skill list read in {len(first)} of {len(folders)} folders; each other folder has "
+              "the same .claude content as one of them", file=sys.stderr)
+    return [lists[key] for key in keys]
 
 
 def hide_skills(folder: Path, names: list[str]) -> None:
@@ -251,158 +292,6 @@ def hide_skills(folder: Path, names: list[str]) -> None:
     data["skillOverrides"] = overrides
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
-
-
-class _JobLimits(ctypes.Structure):   # JOBOBJECT_BASIC_LIMIT_INFORMATION
-    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
-                ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32)]
-
-
-class _JobExtendedLimits(ctypes.Structure):   # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    _fields_ = [("BasicLimitInformation", _JobLimits), ("IoInfo", ctypes.c_uint64 * 6),
-                ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-                ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
-
-
-_kernel32 = None
-_WARNED: set[str] = set()   # stderr warnings already given once
-
-
-def warn_once(text: str) -> None:
-    if text not in _WARNED:
-        _WARNED.add(text)
-        print(f"run_tool_worker: {text}", file=sys.stderr)
-
-
-def _windows_job(pid: int):
-    """A job object that holds this process, and every process it starts, and kills them all when its last handle
-    closes: when the worker ends, when it is stopped, or when the launcher dies, even killed hard. None if it
-    cannot be made (the caller falls back to taskkill /T)."""
-    global _kernel32
-    from ctypes import wintypes
-    try:
-        if _kernel32 is None:
-            k = ctypes.WinDLL("kernel32", use_last_error=True)
-            k.CreateJobObjectW.restype = wintypes.HANDLE
-            k.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
-            k.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
-            k.OpenProcess.restype = wintypes.HANDLE
-            k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-            k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-            k.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
-            k.CloseHandle.argtypes = (wintypes.HANDLE,)
-            _kernel32 = k
-        k = _kernel32
-        job = k.CreateJobObjectW(None, None)
-        if not job:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            info = _JobExtendedLimits()
-            info.BasicLimitInformation.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if not k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # extended limits
-                raise ctypes.WinError(ctypes.get_last_error())
-            # The launcher still holds the process (Popen keeps its handle), so this pid cannot belong to another.
-            handle = k.OpenProcess(0x0001 | 0x0100, False, pid)   # PROCESS_TERMINATE | PROCESS_SET_QUOTA
-            if not handle:
-                raise ctypes.WinError(ctypes.get_last_error())
-            try:
-                if not k.AssignProcessToJobObject(job, handle):
-                    raise ctypes.WinError(ctypes.get_last_error())
-            finally:
-                k.CloseHandle(handle)
-        except OSError:
-            k.CloseHandle(job)
-            raise
-        return job
-    except (OSError, AttributeError) as exc:
-        warn_once(f"could not put a worker in a Windows job object ({exc}); stopping worker trees with taskkill /T instead")
-        return None
-
-
-LIVE_TREES: set = set()   # WorkerTree objects whose worker has not ended
-_LIVE_LOCK = threading.Lock()
-STOPPING = threading.Event()   # set by kill_all_trees: a worker that starts after it is stopped at once
-
-
-class WorkerTree:
-    """One worker process and every process it starts, so the whole tree can be stopped at once.
-
-    Windows: the worker goes into its own kill-on-close job object. POSIX: it leads its own session, and its
-    process group is killed. A timed-out agent's scripts kept running for hours without this."""
-
-    def __init__(self, args: list[str], cwd: Path, env: dict, stderr: int = subprocess.PIPE):
-        extra = {} if os.name == "nt" else {"start_new_session": True}
-        self.lock = threading.Lock()
-        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8",
-                                     errors="replace", cwd=cwd, env=env, **extra)
-        self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
-        with _LIVE_LOCK:
-            LIVE_TREES.add(self)
-        if STOPPING.is_set():   # the launcher began stopping while this worker was being started
-            self.kill()
-
-    def kill(self) -> None:
-        """Stop the worker and everything it started."""
-        with self.lock:
-            if os.name != "nt":
-                self._killpg()
-            elif self.job:
-                _kernel32.TerminateJobObject(self.job, 1)
-            elif self.proc.poll() is None:
-                # The worker still runs, so its pid is its own; taskkill walks its children from it.
-                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True)
-            try:
-                self.proc.kill()
-            except OSError:
-                pass
-
-    def close(self) -> None:
-        """After the worker ended: stop anything it left running and let go of the tree."""
-        with _LIVE_LOCK:
-            LIVE_TREES.discard(self)
-        with self.lock:
-            if os.name != "nt":
-                self._killpg()
-            elif self.job:
-                _kernel32.CloseHandle(self.job)   # kill on close: whatever the worker left behind stops here
-                self.job = None
-
-    def _killpg(self) -> None:
-        try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
-def _exit_on_signal(signum, frame):
-    raise SystemExit(128 + signum)
-
-
-def kill_all_trees() -> None:
-    """Stop every live worker tree (the launcher was interrupted or is exiting)."""
-    STOPPING.set()
-    with _LIVE_LOCK:
-        trees = list(LIVE_TREES)
-    for tree in trees:
-        tree.kill()
-
-
-def run_tree(args: list[str], *, cwd: Path, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
-    """Like subprocess.run(capture_output=True, text=True), but a timeout stops the worker's whole process tree,
-    and whatever the worker left running is stopped when it ends."""
-    tree = WorkerTree(args, cwd, env)
-    try:
-        try:
-            out, err = tree.proc.communicate(input, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            tree.kill()
-            tree.proc.communicate()
-            raise subprocess.TimeoutExpired(args, timeout) from None
-        return subprocess.CompletedProcess(args, tree.proc.returncode, out, err)
-    finally:
-        tree.close()
 
 
 def folder_key(folder: Path, name: str) -> str:
@@ -622,26 +511,60 @@ def worker_result(stdout: str, work: Path | None = None) -> tuple[dict, dict]:
     return outer, info
 
 
+def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: int) -> dict:
+    """A stopped worker's row. What it streamed before the stop is kept as partial_text, never as a report, and
+    result.json is rewritten marked timed_out, so an earlier run's file cannot pass for this run's."""
+    stdout, stderr = (s.decode("utf-8", "replace") if isinstance(s, bytes) else s or "" for s in (exc.output, exc.stderr))
+    outer, info = worker_result(stdout)
+    info.pop("refusal_error", None)
+    session = None
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and isinstance(event.get("session_id"), str):
+            session = event["session_id"]
+            break
+    partial = outer.get("partial_text") or outer.get("result") or None
+    saved = {"is_error": True, "subtype": "timed_out", "timed_out": True, "result": None, "partial_text": partial,
+             "session_id": session}
+    (folder / "result.json").write_text(json.dumps(saved | info, ensure_ascii=False), encoding="utf-8")
+    (folder / "stderr.txt").write_text(stderr, encoding="utf-8")
+    row.update(info, partial_text=partial, session_id=session, stop="timed_out",
+               limit_hit=bare.limit_hit(stderr, stdout), error=f"timed out after {timeout}s")
+    return row
+
+
 def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
     prompt = template.replace("{DIR}", str(folder)).replace("{NAME}", folder.name)
-    row = {"folder": str(folder), "ok": False, "turns": None, "report": None, "error": None, **receipt({}, [])}
+    row = {"folder": str(folder), "ok": False, "turns": None, "report": None, "error": None, "answer_form": None,
+           **receipt({}, [])}
     if not prompt.strip():
         return row | {"error": "not sent: empty prompt", "cost_usd": 0, "cost_known": True}
     try:
         proc = run_tree(cmd, input=prompt, cwd=folder, env=worker_env(), timeout=timeout)
-    except subprocess.TimeoutExpired:
-        row["error"] = f"timed out after {timeout}s"
-        return row
+    except subprocess.TimeoutExpired as exc:
+        return timed_out(row, folder, exc, timeout)
     outer, info = worker_result(proc.stdout, folder)
     refusal = info.pop("refusal_error", None)
     (folder / "result.json").write_text(json.dumps(outer | info, ensure_ascii=False), encoding="utf-8")
     (folder / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
     row.update(info, turns=outer.get("num_turns"), report=outer.get("result"),
                stop=outer.get("stop_reason") or outer.get("subtype"))
+    # Where the report's one JSON object is (whole, fence, embedded or None). Informs only: ok is not changed.
+    form, found, start, end = bare.find_answer_object(row["report"]) if isinstance(row["report"], str) else (None, None, -1, -1)
+    row["answer_form"] = form
+    if OPTIONS["json_answer"] and found is not None:
+        # Opt-in: hand the caller the parsed object, and say so when prose around it was left out.
+        row["answer"], row["answer_recovered"] = found, form != "whole"
+        if form != "whole":
+            row["answer_note"] = f"{len(row['report'].strip()) - (end - start)} characters outside the JSON object were left out"
     if outer.get("is_error") or incomplete(outer) or proc.returncode:
         detail = outer.get("result") or proc.stderr.strip()
         row["error"] = f"worker stopped ({row['stop']}, exit {proc.returncode}): {detail}"[:300]
-        row["limit_hit"] = bool(LIMIT_PATTERN.search(row["error"]))
+        # Only the CLI's error channels: the result can hold the worker's own last text, which may say "429".
+        row["limit_hit"] = bare.limit_hit(proc.stderr, proc.stdout)
     elif refusal:
         row["error"] = refusal
     elif not isinstance(row["report"], str) or not row["report"].strip():
@@ -674,11 +597,15 @@ def main() -> int:
                     help="Skill folder to copy into every working folder and keep (repeatable); turns skills on")
     ap.add_argument("--confirm-count", type=int, help=f"Required above {CONFIRM_ABOVE} folders: the exact count")
     ap.add_argument("--out", type=Path, help="Append one JSON summary line per worker here")
+    ap.add_argument("--json-answer", action="store_true",
+                    help="Add the report's one JSON object to each row as `answer`, with `answer_recovered` true when prose "
+                         "or a fence around it was left out. `ok` is never changed")
     ap.add_argument("--pass-env", metavar="NAME", action="append", default=[],
                     help="Also pass this environment variable to workers (repeatable); others are not passed, "
                     "and the session's own never are")
     a = ap.parse_args()
     PASS_ENV[:] = a.pass_env
+    OPTIONS["json_answer"] = a.json_answer
     for s in a.skill:
         if not (s / "SKILL.md").is_file():
             ap.error(f"--skill {s}: no SKILL.md in that folder")
@@ -779,7 +706,8 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
         print(f"run_tool_worker: skills kept: {', '.join(keep)}; all others switched off in each folder's "
               ".claude/settings.json", file=sys.stderr)
 
-    p = probe(cmd, folders[0], 300)
+    STOPPING.clear()
+    p = probe(cmd, folders[0], min(a.timeout, 300))
     if p.get("model_ids"):
         print("run_tool_worker: probe models " + ", ".join(p["model_ids"]), file=sys.stderr)
     print("run_tool_worker: probe cost " + (f"${p['cost_usd']:.6f}" if p.get("cost_usd") is not None else "unknown"),
@@ -876,36 +804,32 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
     read_at = float("-inf")
     # POSIX: each worker leads its own session, so a terminal's hang-up or a plain `kill` no longer reaches it.
     # Those signals become a normal exit here, which stops every worker's tree on the way out.
-    old_handlers = {}
-    if os.name != "nt" and threading.current_thread() is threading.main_thread():
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            old_handlers[sig] = signal.signal(sig, _exit_on_signal)
     try:
-        # The scheduler runs here, in the main thread, and never blocks for long, so Ctrl+C reaches it at once.
-        with lock:
-            while waiting or busy:
-                if "crash" in state:
-                    raise state["crash"]
-                if state["stop"]:
-                    waiting.clear()
-                if a.control and time.monotonic() - read_at >= CONTROL_EVERY:
-                    read_control(a.control, live, bool(a.key_file))
-                    read_at = time.monotonic()
-                folder = next_folder()
-                if folder:
-                    busy.add(folder)
-                    t = threading.Thread(target=job, args=(folder,), daemon=True)
-                    threads.append(t)
-                    t.start()
-                    continue
-                stagger_left = live["stagger"] - (time.monotonic() - last_start[0])
-                changed.wait(min(0.1, max(0.005, stagger_left)))
-    except BaseException:   # interrupted, or exiting on an error: stop every running worker's whole tree
-        kill_all_trees()
-        raise
+        with bare.exit_on_signals():
+            try:
+                # The scheduler runs here, in the main thread, and never blocks for long, so Ctrl+C reaches it at once.
+                with lock:
+                    while waiting or busy:
+                        if "crash" in state:
+                            raise state["crash"]
+                        if state["stop"]:
+                            waiting.clear()
+                        if a.control and time.monotonic() - read_at >= CONTROL_EVERY:
+                            read_control(a.control, live, bool(a.key_file))
+                            read_at = time.monotonic()
+                        folder = next_folder()
+                        if folder:
+                            busy.add(folder)
+                            t = threading.Thread(target=job, args=(folder,), daemon=True)
+                            threads.append(t)
+                            t.start()
+                            continue
+                        stagger_left = live["stagger"] - (time.monotonic() - last_start[0])
+                        changed.wait(min(0.1, max(0.005, stagger_left)))
+            except BaseException:   # interrupted, or exiting on an error: stop every running worker's whole tree
+                kill_all_trees()
+                raise
     finally:
-        for sig, handler in old_handlers.items():
-            signal.signal(sig, handler)
         for t in threads:   # each ends soon: its worker finished or was just stopped
             t.join(30)
         over.set()

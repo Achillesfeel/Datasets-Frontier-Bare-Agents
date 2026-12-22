@@ -1,11 +1,18 @@
-"""The parts every bare-agents launcher shares: the worker environment, the model check, the limit pattern,
-the token count and the load-check probe. Imported by run_oneshot.py and run_tool_worker.py; not run by itself."""
+"""The parts every bare-agents launcher shares: the worker environment, the model check, the limit pattern and
+where it may look, the token count, stopping a worker's whole process tree, the load-check probe and where an answer's
+JSON object is. Imported by run_oneshot.py and run_tool_worker.py; not run by itself."""
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -35,8 +42,10 @@ ENV_NEVER = re.compile(r"CLAUDECODE|CLAUDE_PID|CLAUDE_.*(MESSAGING|SESSION).*")
 def worker_env(extra: list[str] | None = None) -> dict[str, str]:
     """The allow-listed part of os.environ, plus the names in extra (from --pass-env)."""
     wanted = {n.upper() for n in ENV_ALLOW} | {n.upper() for n in extra or []}
-    return {k: v for k, v in os.environ.items()
-            if not ENV_NEVER.fullmatch(k.upper()) and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
+    env = {k: v for k, v in os.environ.items()
+           if not ENV_NEVER.fullmatch(k.upper()) and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
+    env["BARE_AGENTS_WORKER"] = "1"   # lets a guard hook tell a worker from the user's own chat
+    return env
 
 
 def check_model(name: str) -> str:
@@ -50,6 +59,275 @@ def load_tokens(outer: dict) -> int:
     """Every input token a reply counts, cached ones included: Claude Code reports most of a start load as cache."""
     usage = outer.get("usage") or {}
     return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
+def error_text(stdout: str) -> str:
+    """The text the CLI's own error channels put in json or stream-json output: an error result's text, and the
+    error fields of an assistant API-error event (with that event's message). Never a successful answer, never raw
+    stream bytes such as ids or token counts, and never a system retry notice: a run that retried a 429 and
+    recovered did not hit a limit."""
+    parts = []
+    lines = (stdout or "").splitlines()
+    try:
+        whole = json.loads(stdout or "")
+    except ValueError:
+        whole = None
+    if isinstance(whole, dict):                 # one object, possibly printed over several lines
+        lines = [json.dumps(whole)]
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") not in (None, "result", "assistant"):
+            continue
+        if event.get("type") in (None, "result") and event.get("is_error") and isinstance(event.get("result"), str):
+            parts.append(event["result"])
+        for key in ("error", "error_status"):
+            if isinstance(event.get(key), (str, int, dict)) and not isinstance(event.get(key), bool):
+                parts.append(json.dumps(event[key]) if isinstance(event[key], dict) else str(event[key]))
+        message = event.get("message")
+        if event.get("error") and isinstance(message, dict) and isinstance(message.get("content"), list):
+            parts += [c["text"] for c in message["content"] if isinstance(c, dict) and isinstance(c.get("text"), str)]
+    return "\n".join(parts)
+
+
+def limit_hit(stderr: str | None, stdout: str | None) -> bool:
+    """A usage limit, read only from stderr and the CLI's error channels in stdout."""
+    return bool(LIMIT_PATTERN.search(stderr or "") or LIMIT_PATTERN.search(error_text(stdout or "")))
+
+
+JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)\n```", re.DOTALL | re.IGNORECASE)
+
+
+def find_answer_object(text: str) -> tuple[str | None, dict | None, int, int]:
+    """Where an answer's one JSON object is: (form, object, start, end) with form "whole" (the whole text), "fence"
+    (one closed code fence around all of it) or "embedded" (exactly one top-level object with only prose around it).
+    Zero objects, two or more, or a top-level array holding objects give (None, None, -1, -1). Decides nothing:
+    callers keep their own strict rules and say when they used anything but the whole text."""
+    none = (None, None, -1, -1)
+    s = (text or "").strip()
+    decoder = json.JSONDecoder()
+    fence = JSON_FENCE.fullmatch(s) if s.startswith("```") else None
+    for form, body in (("whole", s), ("fence", fence.group(1) if fence else None)):
+        if not body:
+            continue
+        try:
+            value = json.loads(body)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(value, dict):
+            return none
+        start = (text or "").find(body)
+        return form, value, start, start + len(body)
+    found, i, raw = [], 0, text or ""
+    while True:
+        i = min((p for p in (raw.find("{", i), raw.find("[", i)) if p >= 0), default=-1)
+        if i < 0:
+            break
+        try:
+            value, end = decoder.raw_decode(raw, i)
+        except (ValueError, RecursionError):
+            i += 1
+            continue
+        if isinstance(value, dict) or any(isinstance(v, (dict, list)) for v in value):
+            found.append((value, i, end))   # a list of plain values, such as [1], is prose
+        i = end
+    if len(found) != 1 or not isinstance(found[0][0], dict):
+        return none
+    value, start, end = found[0]
+    return "embedded", value, start, end
+
+
+class _JobLimits(ctypes.Structure):   # JOBOBJECT_BASIC_LIMIT_INFORMATION
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32)]
+
+
+class _JobExtendedLimits(ctypes.Structure):   # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    _fields_ = [("BasicLimitInformation", _JobLimits), ("IoInfo", ctypes.c_uint64 * 6),
+                ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+
+_kernel32 = None
+_WARNED: set[str] = set()   # stderr warnings already given once
+
+
+def warn_once(text: str) -> None:
+    if text not in _WARNED:
+        _WARNED.add(text)
+        print(f"{Path(sys.argv[0]).stem}: {text}", file=sys.stderr)   # the launcher that runs
+
+
+def _windows_job(pid: int):
+    """A job object that holds this process, and every process it starts, and kills them all when its last handle
+    closes: when the worker ends, when it is stopped, or when the launcher dies, even killed hard. None if it
+    cannot be made (the caller falls back to taskkill /T)."""
+    global _kernel32
+    from ctypes import wintypes
+    try:
+        if _kernel32 is None:
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.CreateJobObjectW.restype = wintypes.HANDLE
+            k.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+            k.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+            k.OpenProcess.restype = wintypes.HANDLE
+            k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+            k.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+            k.CloseHandle.argtypes = (wintypes.HANDLE,)
+            _kernel32 = k
+        k = _kernel32
+        job = k.CreateJobObjectW(None, None)
+        if not job:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            info = _JobExtendedLimits()
+            info.BasicLimitInformation.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # extended limits
+                raise ctypes.WinError(ctypes.get_last_error())
+            # The launcher still holds the process (Popen keeps its handle), so this pid cannot belong to another.
+            handle = k.OpenProcess(0x0001 | 0x0100, False, pid)   # PROCESS_TERMINATE | PROCESS_SET_QUOTA
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                if not k.AssignProcessToJobObject(job, handle):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            finally:
+                k.CloseHandle(handle)
+        except OSError:
+            k.CloseHandle(job)
+            raise
+        return job
+    except (OSError, AttributeError) as exc:
+        warn_once(f"could not put a worker in a Windows job object ({exc}); stopping worker trees with taskkill /T instead")
+        return None
+
+
+LIVE_TREES: set = set()   # WorkerTree objects whose worker has not ended
+_LIVE_LOCK = threading.Lock()
+DRAIN_SECONDS = 10   # after a stop, the longest wait for the last output
+STOPPING = threading.Event()   # set by kill_all_trees: a worker that starts after it is stopped at once
+
+
+class WorkerTree:
+    """One worker process and every process it starts, so the whole tree can be stopped at once.
+
+    Windows: the worker goes into its own kill-on-close job object. POSIX: it leads its own session, and its
+    process group is killed. A timed-out agent's scripts kept running for hours without this."""
+
+    def __init__(self, args: list[str], cwd: Path, env: dict, stderr: int = subprocess.PIPE):
+        extra = {} if os.name == "nt" else {"start_new_session": True}
+        self.lock = threading.Lock()
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8",
+                                     errors="replace", cwd=cwd, env=env, **extra)
+        self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
+        with _LIVE_LOCK:
+            LIVE_TREES.add(self)
+        if STOPPING.is_set():   # the launcher began stopping while this worker was being started
+            self.kill()
+
+    def kill(self) -> None:
+        """Stop the worker and everything it started."""
+        with self.lock:
+            if os.name != "nt":
+                self._killpg()
+            elif self.job:
+                _kernel32.TerminateJobObject(self.job, 1)
+            elif self.proc.poll() is None:
+                # The worker still runs, so its pid is its own; taskkill walks its children from it.
+                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True)
+            try:
+                self.proc.kill()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        """After the worker ended: stop anything it left running and let go of the tree."""
+        with _LIVE_LOCK:
+            LIVE_TREES.discard(self)
+        with self.lock:
+            if os.name != "nt":
+                self._killpg()
+            elif self.job:
+                _kernel32.CloseHandle(self.job)   # kill on close: whatever the worker left behind stops here
+                self.job = None
+
+    def _killpg(self) -> None:
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def _exit_on_signal(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def kill_all_trees() -> None:
+    """Stop every live worker tree (the launcher was interrupted or is exiting)."""
+    STOPPING.set()
+    with _LIVE_LOCK:
+        trees = list(LIVE_TREES)
+    for tree in trees:
+        tree.kill()
+
+
+def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
+    """Like subprocess.run(capture_output=True, text=True), but a timeout or an interrupt stops the worker's whole
+    process tree, and whatever the worker left running is stopped when it ends.
+
+    A helper thread talks to the worker and this one only waits, in short steps. On Windows communicate() itself
+    blocks past its timeout while a worker does not read a large prompt, and it holds back Ctrl+C."""
+    tree = WorkerTree(args, cwd, env)
+    talk: dict = {}
+    done = threading.Event()
+
+    def exchange() -> None:
+        try:
+            talk["out"], talk["err"] = tree.proc.communicate(input)
+        except Exception as exc:   # raised again below, by the caller's own thread
+            talk["failed"] = exc
+        finally:
+            done.set()
+
+    try:
+        threading.Thread(target=exchange, daemon=True).start()
+        end = time.monotonic() + timeout
+        while not done.wait(max(0.0, min(0.1, end - time.monotonic()))):
+            if time.monotonic() >= end:
+                tree.kill()
+                done.wait(DRAIN_SECONDS)   # what the worker wrote before it was stopped
+                raise subprocess.TimeoutExpired(args, timeout, output=talk.get("out"), stderr=talk.get("err"))
+        if "failed" in talk:
+            raise talk["failed"]
+        return subprocess.CompletedProcess(args, tree.proc.returncode, talk["out"], talk["err"])
+    except BaseException:
+        tree.kill()
+        raise
+    finally:
+        tree.close()
+
+
+@contextlib.contextmanager
+def exit_on_signals():
+    """POSIX: each worker leads its own session, so a hang-up or a plain `kill` of the launcher does not reach it.
+    Inside this block those signals become a normal exit, which stops the workers on the way out.
+    A signal already ignored stays ignored: `nohup` does that so a batch outlives its terminal."""
+    old = {}
+    if os.name != "nt" and threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(sig) is signal.SIG_IGN:
+                continue
+            old[sig] = signal.signal(sig, _exit_on_signal)
+    try:
+        yield
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
 
 
 def _json_object(stdout: str) -> dict | None:
@@ -66,17 +344,17 @@ def probe(cmd: list[str], *, env: dict, timeout: float, cwd: Path | None = None,
     worker carries before its task. Returns {input_tokens, cost_usd}, or {error, limit_hit} when it failed.
     read turns stdout into the final result object (None when there is none)."""
     try:
-        proc = subprocess.run(cmd, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, cwd=cwd, env=env)
+        with exit_on_signals():
+            proc = run_tree(cmd, input=stdin, timeout=timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired as exc:
-        return {"error": f"probe worker failed: {exc}"}
+        return {"error": f"probe worker failed: {exc}", "limit_hit": limit_hit(exc.stderr, exc.output)}
     outer = read(proc.stdout or "")
     if outer is None:
         detail = ((proc.stderr or "").strip() or (proc.stdout or "").strip())[:300]
         return {"error": f"probe worker failed (exit {proc.returncode}): {detail}",
-                "limit_hit": bool(LIMIT_PATTERN.search(detail))}
+                "limit_hit": limit_hit(proc.stderr, proc.stdout)}
     if outer.get("is_error") or outer.get("subtype", "success") != "success":
         detail = str(outer.get("result") or outer.get("subtype"))[:300]
-        return {"error": f"probe worker ended with an error: {detail}", "limit_hit": bool(LIMIT_PATTERN.search(detail)),
+        return {"error": f"probe worker ended with an error: {detail}", "limit_hit": limit_hit(proc.stderr, proc.stdout),
                 "cost_usd": outer.get("total_cost_usd")}
     return {"input_tokens": load_tokens(outer), "cost_usd": outer.get("total_cost_usd")}
