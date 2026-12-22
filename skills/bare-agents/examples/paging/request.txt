@@ -1,0 +1,10 @@
+Repair the archive browser's pagination in pages.py and rows.py. With 21
+records and 10 per page, page 1 skips the first 10 records and the last
+page is missing. Page numbers start at 1. Row indexes start at 0. Count a
+partial final page once, keep exact multiples exact and return 0 pages for
+an empty archive. Inputs are integers, with total >= 0, page >= 1 and size >= 1.
+
+Keep the existing functions and signatures. Each module should still contain
+one function with an optional docstring and one return statement. Use only
+arguments, small integer constants and integer arithmetic (+, -, *, //, %).
+No imports, calls or other statements. Only change the expressions needed.

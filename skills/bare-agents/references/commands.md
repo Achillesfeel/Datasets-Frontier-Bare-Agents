@@ -1,0 +1,240 @@
+# Commands
+
+- Run Bare Agents commands from its installed skill folder.
+- Use `python` on Windows. Use `python3` on Linux if `python` is unavailable.
+- Replace `WORK` with the full path to a fresh job folder outside the project and skill folders.
+- Replace `PROJECT` with the full project path. Quote paths that contain spaces.
+- Treat models, amounts and widths below as examples.
+
+## Know what needs authority
+
+| Step | Starts Claude | Authority |
+|---|---|---|
+| `calibrate.py`, `synthesis_check.py` | No | Free |
+| `run_oneshot.py --plan`, `workflow.py plan` | No | Free |
+| Prefetch packet building, `questions.py pack` and `check` | No | Free |
+| `run_oneshot.py` without `--plan` | Yes, a probe then agents | Confirm the approved ceiling |
+| `run_tool_worker.py` | Yes, possible skill discovery, a probe then agents | Check spend, tools and folders against approval |
+| `workflow.py` with `--execute` | Yes | Check the scope and total ceiling |
+
+- `run_tool_worker.py` has no `--plan` or `--cap-usd`. It prints a plan line, then starts.
+- Budgets are CLI limits, not a final bill. Check reported usage separately.
+
+## Start with one free plan
+
+```sh
+python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packet "WORK/packet.md" --model sonnet --effort medium --budget-usd 0.70 --cap-usd 0.75 --plan
+```
+
+- The plan writes nothing. It prints the model, packet count, jobs, prompt bytes, oversize packets, ceiling and any count to confirm.
+- The ceiling is packets times `--budget-usd`, plus US$0.05 for the probe.
+- Exit 0 means the inputs fit the checks. It does not predict a good answer.
+- Exit 10 means at least one packet is too large. Split it.
+- Remove only `--plan` once you have approval. Judge that one answer before adding packets.
+
+For multi-stage jobs, build `JOB.json` from the [examples](../examples/README.md) and read [workflows](workflows.md).
+
+```sh
+python -I -B scripts/workflow.py plan "WORK/JOB.json"
+```
+
+- Execution also needs `--execute` and a sufficient `--cap-usd`.
+- The total covers writers, model checks, possible retries and one load probe per batch.
+
+## Choose a width
+
+```sh
+python -I -B scripts/calibrate.py
+python -I -B scripts/calibrate.py --volume low --kind no-tools
+```
+
+- The first command prints JSON with `agents_at_once`, `no_tools_at_once` and `notes`.
+- `--volume low`, `middle` or `upper` prints one number for `--jobs`, never above 16.
+- `--kind` takes `doers` (default) or `no-tools` and affects only `--volume`.
+- `--no-probe` skips a processor timing test of about six seconds.
+- Battery saver, slow cores under load and low free memory reduce the settings.
+- The script cannot see your plan's usage limit. Start low.
+
+## Run one-shot agents
+
+One-shots get one prompt and one packet without tools. The launcher requests one turn. Check the actual receipt for provider continuations.
+
+```sh
+python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packets-dir "WORK/packets" --glob "*.md" --out-dir "WORK/answers" --model haiku --jobs 3 --budget-usd 0.50 --cap-usd 1.55 --contract --plan
+```
+
+This cap fits up to three packets.
+
+- `--prompt-file`, `--model` and `--budget-usd` are required.
+- Choose `--packet FILE`, which you can repeat, or `--packets-dir`. `--glob` defaults to `*.md`.
+- `--effort` is optional.
+- `--jobs` takes 1 to 16 and is required for more than one packet.
+- `--confirm-count` must equal the packet count above 10 packets. A plan does not need it.
+- `--cap-usd` refuses a batch over the limit before any probe.
+- `--max-output-tokens` defaults to 32,000.
+- `--timeout` defaults to 900 seconds per agent.
+- `--out-dir` defaults to `answers` beside the first packet.
+- `--pass-env NAME` passes one more environment variable. Repeat it as needed.
+
+### Use the contract
+
+- `--contract` requires one JSON object with `status`, `answer`, `evidence`, `proposed_edits`, `missing_context` and `uncertainties`.
+- Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
+- A cited file missing from the packet raises a warning, not a failure.
+- For `needs_context`, send a fresh agent a packet with only the missing material.
+- Never use `--contract` for grouped questions. They return an array, and the launcher exits 2.
+
+### Read the receipts
+
+- The probe must load at most 3,000 tokens. Its usage goes to `probes.jsonl`.
+- `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error.
+- Each answer goes to `<packet name>.answer.md`. Duplicate names gain a folder name or number.
+- A failed row can still have a partial answer file. Check `"ok": true` first.
+- A timeout leaves the cost unknown.
+- The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
+- Both JSONL files append. Use a fresh `--out-dir` for each run.
+
+## Run doers
+
+Doers have the tools you name and work in one folder each. Start with one folder and the fewest tools.
+
+```sh
+python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/one" --model sonnet --effort medium --tools Read,Edit,Write --budget-usd 0.60 --max-turns 40 --timeout 1200 --jobs 1 --out "WORK/live.jsonl"
+```
+
+This command starts Claude. Its printed ceiling is US$1.20, one worker plus one probe at the worker limit.
+
+- `--prompt-file`, `--dirs`, `--model`, `--tools`, `--budget-usd` and `--jobs` are required.
+- `{DIR}` and `{NAME}` in the task become the folder's path and name.
+- List each folder if your shell does not expand wildcards.
+- `--confirm-count` must equal the folder count above 10 folders.
+- `--effort` is optional. `--max-turns` defaults to 100 and `--timeout` to 2,700 seconds.
+- `--pulse-seconds` defaults to 120, accepts up to 3,600 and turns off at 0.
+- `--out` appends one row per worker. Create its parent folder first, because the launcher opens the file after the paid probe.
+- `--pass-env NAME` passes one more variable. The session's own variables never pass.
+
+### Keep the guards
+
+- Permission checks stay on. Workers get only the tools you name.
+- The launcher passes your `PreToolUse` hooks to every worker and prints the group count. Stop if it reports none when you expect some.
+- A copied folder is not a sandbox. Tools such as Bash can reach outside it.
+- A doer that starts another launcher spends outside its own cap. Approve and cap that launch separately. See [skilled agents](skilled-agents.md).
+- A timeout, normal interruption or launcher exit stops each worker's process tree. After a forced kill on Linux or macOS, check for leftover processes.
+
+### Add skills
+
+- `--skills on` loads each folder's `.claude/skills/`. The default is `off`.
+- `--skill FOLDER` copies one skill into every working folder and turns skills on. Repeat it for more.
+- With `--skill`, the launcher starts one discovery process per folder to list its skills. It stops that process at initialisation.
+- It then switches off every other listed skill in that working folder's `.claude/settings.json`. Your user settings stay unchanged.
+- Discovery runs before the probe, has a 120-second limit and sits outside the printed ceiling.
+- Working folders cannot sit inside each other when skills are on, or overlap a skill source.
+
+### Read the receipts
+
+- A skilled launch excludes detected ancestor memory files. This does not remove instructions in the job itself.
+- Refusals are checked in stream order. For result-only replies the checker can look up just the matching run. Without tool results, a refusal count may be inferred from turns. Inspect the reported basis.
+- The probe must load at most 12,000 tokens, or 15,000 with skills on.
+- Each finished worker writes `result.json` and `stderr.txt` in its folder.
+- `--out` rows hold status, turns, report, cost, models, tool calls and refusals.
+- A refused tool call fails the worker unless it recovers with a successful final call.
+- Check the diff, new files and tests yourself. `"ok": true` does not prove the work is right.
+
+These items lack a full receipt.
+
+- Skill discovery has no usage receipt.
+- The doer probe prints its cost to stderr but writes no file row.
+- A timed-out doer has an unknown cost and writes no new `result.json`. Ignore any older file there.
+- Work that never started has no row.
+
+## Control a wide wave
+
+Read [wide waves](wide-waves.md) first. Prove one folder before you widen.
+
+```sh
+python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/a" "WORK/b" "WORK/c" --model sonnet --tools Read,Edit,Write --budget-usd 0.60 --jobs 2 --key-file KEY.txt --per-key 1 --control "WORK/wave.json" --out "WORK/wave.jsonl"
+```
+
+- `--key-file NAME` reads a folder's key from the first line of that file. A folder without one is its own key.
+- `--per-key` limits running workers that share a key and needs `--key-file`.
+- `--control` reads a JSON file about once a second. Its values override the launch flags.
+
+```json
+{"jobs": 2, "per_key": 1, "stagger": 2, "pause": false}
+```
+
+- `jobs` takes 1 to 16. `per_key` takes 1 or more.
+- `stagger` takes 0 to 3,600 seconds between starts.
+- `pause` stops new starts while running workers finish. Set it to `false` to continue.
+- A good change prints one `control` line and never stops a running worker.
+- A missing file or bad value prints a warning and keeps the last good values.
+
+## Check final claims
+
+```sh
+python -I -B scripts/synthesis_check.py "WORK/FINDERS.json" "WORK/SYNTHESIS.json"
+```
+
+- The script compares row IDs, locations and literal values. The claim's words are not read.
+- It never opens cited files. Read each claim against its source.
+- Exit 0 means the fields agree, 1 means findings and 2 means an input error.
+- See [synthesis](synthesis.md) for the row format.
+- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to request several live lines at once.
+
+## Grouped questions
+
+Group short, independent questions about one project. Keep different permissions, unrelated clients and conflicting tasks apart. Use one question per reader when you need independent judgement.
+
+Run these two free commands from the Prefetch skill folder. Check every packet row before you continue.
+
+```sh
+python -I -B scripts/meaning_packet.py --root "PROJECT/src" --reports-dir "WORK/reports" --out-dir "WORK/packets" --keywords-only --code-first --max-bytes 8000 --wide-bytes 24000
+python -I -B scripts/questions.py pack "WORK/packets" "WORK/job" --size 4
+```
+
+Run the free plan from the Bare Agents folder. This cap fits up to six readers.
+
+```sh
+python -I -B scripts/run_oneshot.py --prompt-file "WORK/job/steps.txt" --packets-dir "WORK/job/in" --out-dir "WORK/job/out" --model claude-opus-5-6 --effort low --jobs 4 --budget-usd 0.70 --cap-usd 4.25 --plan
+```
+
+- Include the possible second pass and its probe in the approved job budget.
+- After approval, remove only `--plan`. Add `--confirm-count` if the plan gives a count.
+- Check the exit code and rows before you use any answer.
+
+### Check and retry
+
+Run the check from the Prefetch skill folder. Use the second command only for missing context. Use a shell that writes redirected output as UTF-8.
+
+```sh
+python -I -B scripts/questions.py check "WORK/packets" "WORK/job" --root "PROJECT/src" > "WORK/checked.json"
+python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry "WORK/checked.json"
+```
+
+- The check compares quotes with the packet and current project. A match confirms text, not the conclusion.
+- Run the second command only when the check reports missing context.
+- Plan the retry separately with `WORK/second` in place of `WORK/job`.
+- Check it against `WORK/packets/wide`, then stop. Do not start a third pass.
+- Inspect the source yourself for invalid rows.
+- A second pass can cost more than individual reads.
+- Keep the original reports, packets and answers.
+
+## Recover from failures
+
+| Exit | Meaning | Action |
+|---|---|---|
+| 0 | Every agent finished its launcher checks | Judge the work |
+| 2 | Bad option or input, cap exceeded, or unconfirmed one-shot count | Fix the named input |
+| 4 | Unreadable doer prompt, or `--per-key` without `--key-file` | Fix the input |
+| 5 | No `claude` on PATH, or a doer folder, count or skill discovery problem | Read the message, then fix it |
+| 10 | An agent failed, or a plan found an oversize packet | Rerun only failed work, or split the packet |
+| 11 | A usage, rate or model limit stopped new starts | Wait or choose an approved model, then run unfinished work |
+| 12 | The probe failed or loaded too much | Fix the login or find the extra context |
+| 129 or 143 | A hang-up or stop signal ended a doer launch on Linux or macOS | Check rows, then run unfinished folders |
+
+- No launcher here has `--resume`. List unfinished packets or folders yourself.
+- Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
+- Every rerun starts another paid probe and needs room in the approved budget.
+- `calibrate.py` exits 0, or 2 for a bad option.
+- `bridge_batch.py` exits 0 when every request has an answer, 2 for bad input and 3 when the index is not live.
+- `run_chain.py` has separate exit codes. See [chains](chains.md).

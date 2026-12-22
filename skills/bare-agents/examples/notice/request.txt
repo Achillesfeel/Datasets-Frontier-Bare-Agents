@@ -1,0 +1,7 @@
+Write a public notice in notice.txt using brief.md. Each writer should offer
+one complete notice in everyday Australian English. Start with one question
+of up to 65 characters, using only words and simple punctuation. Immediately
+below it copy the three lines after the divider in brief.md exactly, with
+no extra lines. When comparing options, favour a specific, natural question
+that gives a passer-by a reason to stop without making any new promises.
+Leave the brief untouched. Do not post or send anything.

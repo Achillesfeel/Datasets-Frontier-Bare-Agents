@@ -1,0 +1,21 @@
+{
+  "name": "bare-agents",
+  "displayName": "Frontier Bare Agents",
+  "version": "2.5.0",
+  "description": "Plan Claude readers and isolated workers, compare proposals and check evidence with Prefetch. Choose quick, review, adversarial or contest for a checked patch.",
+  "author": {
+    "name": "Datasets Frontier"
+  },
+  "repository": "https://github.com/Achillesfeel/Frontier-Bare-Agents",
+  "keywords": [
+    "agents",
+    "headless",
+    "parallel",
+    "cost",
+    "testing",
+    "code-review"
+  ],
+  "icon": ".claude-plugin/icon.png",
+  "license": "MIT",
+  "homepage": "https://github.com/Achillesfeel/Frontier-Bare-Agents"
+}

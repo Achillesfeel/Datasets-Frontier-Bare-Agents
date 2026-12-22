@@ -1,0 +1,397 @@
+[
+  {
+    "id": "ring",
+    "request": "Count ticks covered by at least need distinct transmitters on a repeating clock. The positive integer period numbers ticks from 0. Each entry in spans is [name, start, duration], covering duration consecutive ticks from start, wrapping at the period. Starts are valid ticks and durations range from 1 to period. Names may recur and need is positive. Return one integer. Replace per-tick scanning with an interval sweep that scales with the number of spans.",
+    "base": "def solve(data):\n    period = data[\"period\"]\n    total = 0\n    for tick in range(period):\n        live = {name for name, start, length in data[\"spans\"]\n                if (tick - start) % period < length}\n        total += len(live) >= data[\"need\"]\n    return total\n",
+    "good": "def solve(data):\n    period = data[\"period\"]\n    groups = {}\n    for name, start, length in data[\"spans\"]:\n        parts = groups.setdefault(name, [])\n        stop = start + length\n        if stop > period:\n            parts.append((0, stop - period))\n        parts.append((start, min(stop, period)))\n    events = {}\n    for parts in groups.values():\n        merged = []\n        for a, b in sorted(parts):\n            if merged and a <= merged[-1][1]:\n                merged[-1][1] = max(b, merged[-1][1])\n            else:\n                merged.append([a, b])\n        for a, b in merged:\n            events[a] = events.get(a, 0) + 1\n            events[b] = events.get(b, 0) - 1\n    total = active = last = 0\n    for tick, delta in sorted(events.items()):\n        if active >= data[\"need\"]:\n            total += tick - last\n        active += delta\n        last = tick\n    return total\n",
+    "bad": "def solve(data):\n    period = data[\"period\"]\n    groups = {}\n    for name, start, length in sorted(data[\"spans\"]):\n        parts = groups.setdefault(name, [])\n        stop = start + length\n        if stop > period:\n            parts.append((0, stop - period))\n        parts.append((start, min(stop, period)))\n    events = {}\n    for parts in groups.values():\n        merged = []\n        for a, b in parts:\n            if merged and a <= merged[-1][1]:\n                merged[-1][1] = max(b, merged[-1][1])\n            else:\n                merged.append([a, b])\n        for a, b in merged:\n            events[a] = events.get(a, 0) + 1\n            events[b] = events.get(b, 0) - 1\n    total = active = last = 0\n    for tick, delta in sorted(events.items()):\n        if active >= data[\"need\"]:\n            total += tick - last\n        active += delta\n        last = tick\n    return total\n",
+    "smoke": {
+      "period": 10,
+      "need": 2,
+      "spans": [
+        [
+          "r",
+          8,
+          5
+        ],
+        [
+          "b",
+          0,
+          3
+        ],
+        [
+          "b",
+          2,
+          3
+        ]
+      ]
+    },
+    "witness": {
+      "period": 12,
+      "need": 2,
+      "spans": [
+        [
+          "a",
+          2,
+          4
+        ],
+        [
+          "b",
+          11,
+          5
+        ],
+        [
+          "a",
+          10,
+          5
+        ],
+        [
+          "c",
+          5,
+          4
+        ]
+      ]
+    },
+    "expected": 6,
+    "got": 4
+  },
+  {
+    "id": "ribbon",
+    "request": "Render a strip of width positive integer columns starting at x=0, initially filled with dots. Draw layers in order. Each layer [left, right, tile, mirror] covers the integer columns left <= x < right, with signed endpoints. Repeat the nonempty ASCII tile from left. If mirror is true, reverse every second copy, starting with the second. A space lets earlier paint show through. Return the visible string. Iterate only over visible columns even if a layer extends far beyond the view.",
+    "base": "def solve(data):\n    row = [\".\"] * data[\"width\"]\n    for left, right, tile, mirror in data[\"layers\"]:\n        for x in range(left, right):\n            n, i = divmod(x - left, len(tile))\n            piece = tile[::-1] if mirror and n % 2 else tile\n            if 0 <= x < len(row) and piece[i] != \" \":\n                row[x] = piece[i]\n    return \"\".join(row)\n",
+    "good": "def solve(data):\n    width = data[\"width\"]\n    row = [\".\"] * width\n    for left, right, tile, mirror in data[\"layers\"]:\n        lo = max(left, 0)\n        hi = min(right, width)\n        if hi <= lo:\n            continue\n        cycle = tile + tile[::-1] if mirror else tile\n        phase = (lo - left) % len(cycle)\n        for x in range(lo, hi):\n            colour = cycle[phase]\n            if colour != \" \":\n                row[x] = colour\n            phase = (phase + 1) % len(cycle)\n    return \"\".join(row)\n",
+    "bad": "def solve(data):\n    width = data[\"width\"]\n    row = [\".\"] * width\n    for left, right, tile, mirror in data[\"layers\"]:\n        lo = max(left, 0)\n        hi = min(right, width)\n        if hi <= lo:\n            continue\n        cycle = tile + tile[::-1] if mirror else tile\n        phase = (lo - left) % len(tile)\n        for x in range(lo, hi):\n            colour = cycle[phase]\n            if colour != \" \":\n                row[x] = colour\n            phase = (phase + 1) % len(cycle)\n    return \"\".join(row)\n",
+    "smoke": {
+      "width": 7,
+      "layers": [
+        [
+          -5,
+          9,
+          "ab",
+          false
+        ],
+        [
+          1,
+          6,
+          "X ",
+          true
+        ]
+      ]
+    },
+    "witness": {
+      "width": 7,
+      "layers": [
+        [
+          0,
+          7,
+          "uv",
+          false
+        ],
+        [
+          -4,
+          6,
+          "X Z",
+          true
+        ]
+      ]
+    },
+    "expected": "uXXvZZu",
+    "got": "uZZvXXu"
+  },
+  {
+    "id": "manifest",
+    "request": "Pack rows in order into consecutive batches. Each row [type, size] costs size units. Each distinct type in a batch costs an extra header units once in that batch. Greedily take the longest prefix that fits within capacity, then repeat. All numbers are positive integers and each row fits alone. Return a list of batch lengths. Remove repeated rescanning of open batches and use expected linear time.",
+    "base": "def solve(data):\n    counts = []\n    batch = []\n    for item in data[\"rows\"]:\n        trial = batch + [item]\n        size = sum(n for _, n in trial)\n        size += len({t for t, _ in trial}) * data[\"header\"]\n        if size > data[\"capacity\"]:\n            counts.append(len(batch))\n            batch = []\n        batch.append(item)\n    if batch:\n        counts.append(len(batch))\n    return counts\n",
+    "good": "def solve(data):\n    header = data[\"header\"]\n    seen = set()\n    counts = []\n    used = length = 0\n    for kind, n in data[\"rows\"]:\n        charge = n if kind in seen else n + header\n        if used + charge > data[\"capacity\"]:\n            counts.append(length)\n            seen.clear()\n            used = length = 0\n            charge = n + header\n        used += charge\n        seen.add(kind)\n        length += 1\n    if length:\n        counts.append(length)\n    return counts\n",
+    "bad": "def solve(data):\n    header = data[\"header\"]\n    seen = set()\n    counts = []\n    used = length = 0\n    for kind, n in data[\"rows\"]:\n        charge = n if kind in seen else n + header\n        if used + charge > data[\"capacity\"]:\n            counts.append(length)\n            seen.clear()\n            used = length = 0\n        used += charge\n        seen.add(kind)\n        length += 1\n    if length:\n        counts.append(length)\n    return counts\n",
+    "smoke": {
+      "capacity": 10,
+      "header": 2,
+      "rows": [
+        [
+          "g",
+          4
+        ],
+        [
+          "g",
+          4
+        ],
+        [
+          "r",
+          3
+        ],
+        [
+          "g",
+          3
+        ]
+      ]
+    },
+    "witness": {
+      "capacity": 12,
+      "header": 3,
+      "rows": [
+        [
+          "b",
+          2
+        ],
+        [
+          "a",
+          3
+        ],
+        [
+          "b",
+          4
+        ],
+        [
+          "c",
+          4
+        ],
+        [
+          "c",
+          5
+        ]
+      ]
+    },
+    "expected": [
+      2,
+      1,
+      2
+    ],
+    "got": [
+      2,
+      2,
+      1
+    ]
+  },
+  {
+    "id": "balances",
+    "request": "Count contiguous nonempty sections of the signed integer list changes with sum exactly target and length between low and high inclusive. Count by position, including overlaps. The target is an integer and 1 <= low <= high <= len(changes). Return one integer. Replace the nested scan with an expected linear-time rolling calculation.",
+    "base": "def solve(data):\n    a = data[\"changes\"]\n    total = 0\n    for i in range(len(a)):\n        balance = 0\n        for j in range(i, min(i + data[\"high\"], len(a))):\n            balance += a[j]\n            if j - i + 1 >= data[\"low\"] and balance == data[\"target\"]:\n                total += 1\n    return total\n",
+    "good": "def solve(data):\n    lo, hi = data[\"low\"], data[\"high\"]\n    prefix = [0]\n    for item in data[\"changes\"]:\n        prefix.append(prefix[-1] + item)\n    count = 0\n    freq = {}\n    for end in range(lo, len(prefix)):\n        start = prefix[end - lo]\n        freq[start] = freq.get(start, 0) + 1\n        if end > hi:\n            old = prefix[end - hi - 1]\n            freq[old] -= 1\n            if not freq[old]:\n                del freq[old]\n        count += freq.get(prefix[end] - data[\"target\"], 0)\n    return count\n",
+    "bad": "def solve(data):\n    lo, hi = data[\"low\"], data[\"high\"]\n    prefix = [0]\n    for item in data[\"changes\"]:\n        prefix.append(prefix[-1] + item)\n    count = 0\n    freq = {}\n    for end in range(lo, len(prefix)):\n        start = prefix[end - lo]\n        freq[start] = freq.get(start, 0) + 1\n        if end > hi:\n            old = prefix[end - hi - 1]\n            freq.pop(old, None)\n        count += freq.get(prefix[end] - data[\"target\"], 0)\n    return count\n",
+    "smoke": {
+      "changes": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "target": 5,
+      "low": 1,
+      "high": 3
+    },
+    "witness": {
+      "changes": [
+        3,
+        -3,
+        2,
+        4,
+        -2
+      ],
+      "target": 6,
+      "low": 2,
+      "high": 3
+    },
+    "expected": 1,
+    "got": 0
+  },
+  {
+    "id": "seats",
+    "request": "A circular row has n >= 4 seats. Select exactly k seats, with no two neighbours selected, including across the join. The signed integer list scores gives the score for each seat in order, and 1 <= k <= n // 2. Return the maximum possible total score. Replace enumeration with dynamic programming using O(n*k) time and O(k) auxiliary space.",
+    "base": "def solve(data):\n    from itertools import combinations\n    scores = data[\"scores\"]\n    n = len(scores)\n    return max(sum(scores[i] for i in picks)\n               for picks in combinations(range(n), data[\"k\"])\n               if all((i + 1) % n not in picks for i in picks))\n",
+    "good": "def solve(data):\n    scores = data[\"scores\"]\n    n, k = len(scores), data[\"k\"]\n    best = None\n    for begin in (0, 1):\n        prev = [0] + [None] * k\n        older = prev\n        for i in range(begin, begin + n - 1):\n            now = prev.copy()\n            for count in range(1, k + 1):\n                value = older[count - 1]\n                if value is not None:\n                    take = value + scores[i]\n                    if now[count] is None or take > now[count]:\n                        now[count] = take\n            older, prev = prev, now\n        if best is None or prev[k] > best:\n            best = prev[k]\n    return best\n",
+    "bad": "def solve(data):\n    scores = data[\"scores\"]\n    n, k = len(scores), data[\"k\"]\n    best = None\n    for begin in (0, 1):\n        prev = [0] * (k + 1)\n        older = prev\n        for i in range(begin, begin + n - 1):\n            now = prev.copy()\n            for count in range(1, k + 1):\n                value = older[count - 1]\n                now[count] = max(now[count], value + scores[i])\n            older, prev = prev, now\n        if best is None or prev[k] > best:\n            best = prev[k]\n    return best\n",
+    "smoke": {
+      "scores": [
+        8,
+        2,
+        5,
+        1,
+        7
+      ],
+      "k": 2
+    },
+    "witness": {
+      "scores": [
+        9,
+        8,
+        -5,
+        -6,
+        -7,
+        8
+      ],
+      "k": 3
+    },
+    "expected": 10,
+    "got": 16
+  },
+  {
+    "id": "screen",
+    "request": "A rectangular display is given as a nonempty list of equal-length nonempty strings in rows. X marks an available cell. Every other cell is a dot and unusable. Find the area in cells of the largest axis-aligned rectangle consisting only of available cells. Return zero if none are available. Use linear time in the total cell count and working space proportional to the row width.",
+    "base": "def solve(data):\n    rows = data[\"rows\"]\n    best = 0\n    for top in range(len(rows)):\n        clear = [True] * len(rows[0])\n        for bottom in range(top, len(rows)):\n            run = 0\n            for col, ch in enumerate(rows[bottom]):\n                clear[col] = clear[col] and ch == \"X\"\n                run = run + 1 if clear[col] else 0\n                best = max(best, run * (bottom - top + 1))\n    return best\n",
+    "good": "def solve(data):\n    rows = data[\"rows\"]\n    heights = [0] * (len(rows[0]) + 1)\n    best = 0\n    for row in rows:\n        for i, ch in enumerate(row):\n            heights[i] = heights[i] + 1 if ch == \"X\" else 0\n        stack = []\n        for i, h in enumerate(heights):\n            start = i\n            while stack and stack[-1][1] > h:\n                start, high = stack.pop()\n                best = max(best, (i - start) * high)\n            if h and (not stack or stack[-1][1] < h):\n                stack.append((start, h))\n    return best\n",
+    "bad": "def solve(data):\n    rows = data[\"rows\"]\n    heights = [0] * (len(rows[0]) + 1)\n    best = 0\n    for row in rows:\n        for i, ch in enumerate(row):\n            heights[i] = heights[i] + 1 if ch == \"X\" else 0\n        stack = []\n        for i, h in enumerate(heights):\n            start = i\n            while stack and stack[-1][1] > h:\n                start, high = stack.pop()\n                best = max(best, (i - start) * high)\n            if h and (i == 0 or heights[i - 1] < h):\n                stack.append((start, h))\n    return best\n",
+    "smoke": {
+      "rows": [
+        "XX.XX",
+        "XX...",
+        "...XX"
+      ]
+    },
+    "witness": {
+      "rows": [
+        "X....",
+        "XX...",
+        "XXXXX"
+      ]
+    },
+    "expected": 5,
+    "got": 3
+  },
+  {
+    "id": "leases",
+    "request": "Process a list events of [time, key, lifetime] in the given order. Times are nondecreasing nonnegative integers, keys are strings and lifetimes are nonnegative integers. Each event replaces that key's lease. Positive lifetime makes the lease active from time up to but excluding time + lifetime. Zero cancels it. Return the active key count immediately after each event. Avoid rescanning every key. Aim for O(m log m) total time or better over m events.",
+    "base": "def solve(data):\n    end = {}\n    counts = []\n    for time, key, lifetime in data[\"events\"]:\n        end[key] = time + lifetime\n        counts.append(sum(until > time for until in end.values()))\n    return counts\n",
+    "good": "def solve(data):\n    from heapq import heappush, heappop\n    pending = []\n    active = {}\n    counts = []\n    for serial, (time, key, lifetime) in enumerate(data[\"events\"]):\n        while pending and pending[0][0] <= time:\n            _, name, ticket = heappop(pending)\n            if active.get(name) == ticket:\n                del active[name]\n        if lifetime:\n            active[key] = serial\n            heappush(pending, (time + lifetime, key, serial))\n        else:\n            active.pop(key, None)\n        counts.append(len(active))\n    return counts\n",
+    "bad": "def solve(data):\n    from heapq import heappush, heappop\n    pending = []\n    active = {}\n    counts = []\n    for time, key, lifetime in data[\"events\"]:\n        while pending and pending[0][0] <= time:\n            _, name, ticket = heappop(pending)\n            if active.get(name) == ticket:\n                del active[name]\n        if lifetime:\n            serial = active.get(key, 0) + 1\n            active[key] = serial\n            heappush(pending, (time + lifetime, key, serial))\n        else:\n            active.pop(key, None)\n        counts.append(len(active))\n    return counts\n",
+    "smoke": {
+      "events": [
+        [
+          0,
+          "a",
+          5
+        ],
+        [
+          1,
+          "a",
+          6
+        ],
+        [
+          5,
+          "b",
+          2
+        ],
+        [
+          6,
+          "a",
+          0
+        ],
+        [
+          7,
+          "c",
+          3
+        ]
+      ]
+    },
+    "witness": {
+      "events": [
+        [
+          1,
+          "a",
+          6
+        ],
+        [
+          2,
+          "b",
+          2
+        ],
+        [
+          3,
+          "a",
+          0
+        ],
+        [
+          4,
+          "a",
+          8
+        ],
+        [
+          7,
+          "b",
+          3
+        ],
+        [
+          10,
+          "c",
+          1
+        ]
+      ]
+    },
+    "expected": [
+      1,
+      2,
+      1,
+      1,
+      2,
+      2
+    ],
+    "got": [
+      1,
+      2,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "studio",
+    "request": "Choose a subset of recording sessions for one studio to maximise total revenue. Each entry in sessions is [start, end, cleanup, revenue], all nonnegative integers with start < end. A chosen session occupies the studio from start until end + cleanup. The next session may begin exactly when the studio is free. Sessions arrive in any order and cannot move. Return the best total revenue, or zero for no sessions. Reduce the quadratic algorithm to O(n log n) time.",
+    "base": "def solve(data):\n    plans = []\n    for start, end, cleanup, revenue in sorted(data[\"sessions\"]):\n        value = max((v for t, v in plans if t <= start), default=0)\n        plans.append((end + cleanup, value + revenue))\n    return max((v for t, v in plans), default=0)\n",
+    "good": "def solve(data):\n    from bisect import bisect_right\n    ordered = sorted(data[\"sessions\"], key=lambda row: row[1] + row[2])\n    free = []\n    best = [0]\n    for start, end, cleanup, revenue in ordered:\n        cut = bisect_right(free, start)\n        best.append(max(best[-1], best[cut] + revenue))\n        free.append(end + cleanup)\n    return best[-1]\n",
+    "bad": "def solve(data):\n    from bisect import bisect_right\n    ordered = sorted(data[\"sessions\"], key=lambda row: row[1])\n    free = []\n    best = [0]\n    for start, end, cleanup, revenue in ordered:\n        cut = bisect_right(free, start)\n        best.append(max(best[-1], best[cut] + revenue))\n        free.append(end + cleanup)\n    return best[-1]\n",
+    "smoke": {
+      "sessions": [
+        [
+          4,
+          8,
+          1,
+          6
+        ],
+        [
+          1,
+          3,
+          1,
+          5
+        ],
+        [
+          0,
+          5,
+          1,
+          9
+        ]
+      ]
+    },
+    "witness": {
+      "sessions": [
+        [
+          5,
+          7,
+          0,
+          6
+        ],
+        [
+          0,
+          3,
+          8,
+          8
+        ],
+        [
+          11,
+          12,
+          1,
+          4
+        ],
+        [
+          1,
+          4,
+          0,
+          3
+        ]
+      ]
+    },
+    "expected": 13,
+    "got": 18
+  }
+]
