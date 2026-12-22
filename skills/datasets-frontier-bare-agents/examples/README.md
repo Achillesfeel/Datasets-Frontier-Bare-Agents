@@ -1,6 +1,9 @@
 # Two small jobs to try
 
-Start in the kit directory containing both `Datasets-Frontier-Prefetch/` and `Datasets-Frontier-Bare-Agents/`.
+Start in the directory that holds both clones, `Datasets-Frontier-Prefetch/`
+and `Datasets-Frontier-Bare-Agents/`. The [main README](../../../README.md#try-the-free-plan)
+has the clone commands. [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch)
+has its own guide.
 Use Python 3.10 or newer. Substitute `python3` if needed. Both examples use
 fictional inputs and the Python standard library.
 
@@ -32,16 +35,28 @@ python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/
 ```
 
 Each preparation creates a fresh directory with `JOB.json`, `src/` and
-`check.py`. Pick a new name for a second copy. If the two skills are installed
-separately, add `--prefetch PATH/TO/job_packet.py` to the preparation command.
+`check.py`. Pick a new name for a second copy. Planning prints JSON and
+writes no files.
 Prepare again after moving the job or switching machines, as the job records
 local paths.
+
+`prepare.py` looks for Prefetch's `job_packet.py` in this order.
+
+1. An explicit `--prefetch PATH/TO/job_packet.py` overrides discovery. If that file is missing, preparation stops.
+2. Without an explicit path, it checks for a matching installed pair. A Bare Agents copy installed at
+   `datasets-frontier-bare-agents/2.5.1` looks for
+   `datasets-frontier-prefetch/1.9.1` under the same parent folder.
+3. A clone beside the Bare Agents clone, named `Datasets-Frontier-Prefetch`,
+   `datasets-frontier-prefetch` or `prefetch`.
+
+If none holds the script, the command exits 2 and asks for `--prefetch`.
+Use the explicit path for any other layout or version pair.
 
 To try a checker by hand, copy the job's `src/` to a sibling directory
 named `trial/`. From inside `trial/` run `python -I -B ../check.py`. The
 initial copy should fail. Edit only the trial files and repeat. For example,
 changing the date in an otherwise valid notice must fail. With 21 records
-and 10 per page, the browser must show three pages starting at rows 0, 10
+and 10 per page, the calculation must give three pages starting at rows 0, 10
 and 20.
 
 ### Challenge a repair with a concrete case
@@ -104,7 +119,8 @@ Only this input has been checked. The local result appears in
 ## Run only with approval
 
 The plan lists the inputs, stages, check command and maximum spend in US
-dollars. The default Haiku limit is US$0.30 per worker. The sample plans
+dollars. Each example job sets Haiku at US$0.30 per worker, and each
+launcher batch adds a US$0.05 probe. The sample plans
 allow up to US$2.70 for the notice or US$1.75 for the repair, including
 probes and conditional steps. Check the current `ceiling_usd` and get
 approval for the files, model and total before launching. Replan after
@@ -117,8 +133,14 @@ choose one job. A run can use paid Claude access and runs the local checker.
 python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py run notice-job/JOB.json --execute --cap-usd APPROVED_USD
 ```
 
-For the repair, use `paging-job/JOB.json` and its own approved limit. Read
+For the repair, use `paging-job/JOB.json` and its own approved limit. A run
+refuses a cap below the planned ceiling and exits 3 before any paid call.
+
+Results go to `result/` inside the job directory, such as
+`notice-job/result/`. Read
 `result/SUMMARY.md` and the check logs under `result/builds/`. A selected
-change produces `result/selected.patch`. The originals stay in `src/`.
+change produces `result/selected.patch`. The originals stay in `src/`, and
+the workflow has no apply command. A job runs once, because `result/` must
+not already exist. Prepare a new directory for another attempt.
 Get separate permission before applying a change, sending a notice or
 posting anything.

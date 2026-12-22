@@ -2,7 +2,7 @@
 
 A wide wave suits agents that start small and spend most of their time on local tools. For anything else, follow [SKILL.md](../SKILL.md). See [commands.md](commands.md#control-a-wide-wave) for all flags.
 
-Run commands from the installed skill folder. Use `python3` on Linux.
+Run commands from the Bare Agents skill folder, in a clone or an installed copy. Use `python3` on Linux. Replace `WORK` with the full path to a job folder outside the project and skill folders.
 
 ## Free steps
 
@@ -14,41 +14,41 @@ python -I -B scripts/calibrate.py
 
 - Check `battery_saver` and `on_mains` first. Saver mode makes timings misleading.
 - Treat the widths as estimates scaled from one laptop. The script cannot see plan limits, so start at `low`.
-- Write `task.md` and create the work folders.
+- Write `WORK/task.md` and create the work folders under `WORK`.
 - Put a project name on the first line of `project.key` in each folder. A folder without that file gets its own key, with no warning.
 
 ## Steps that need authority
 
 - Get approval for every launch, including reruns. The launcher prints its plan, then starts a paid probe without asking.
-- Agree on folders, tools, width and total cap. The total cap is `--budget-usd` times folders plus one.
+- Agree on folders, tools, width and total cap. The total cap is `--budget-usd` times one more than the folder count, because the probe gets a worker's budget.
 - Get approval before exceeding any agreed limit.
 - Name only the tools the task needs. Workers use them without prompting, and `Bash` can reach outside the folder.
 - Treat a copied work folder as a copy, not a sandbox.
 
 ## Check one folder first
 
-This example caps spending at $1, including the probe.
+This example caps spending at US$1, including the probe.
 
 ```
-python -I -B scripts/run_tool_worker.py --prompt-file task.md --dirs work/a --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 1 --timeout 600 --out live.jsonl
+python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/a" --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 1 --timeout 600 --out "WORK/live.jsonl"
 ```
 
 - Look for `load check passed`, `1/1 finished cleanly` and exit code 0.
 - Confirm the `guards` line shows the hooks you expect. The launcher passes on existing PreToolUse hooks unchanged.
-- Read `work/a/result.json`. A clean finish does not prove a correct answer.
+- Read `WORK/a/result.json`. A clean finish does not prove a correct answer.
 
 ## Launch a bounded wave
 
-Save `control.json` as UTF-8. Its values override the launch flags.
+Save `WORK/control.json` as UTF-8. Its values override the launch flags.
 
 ```json
 {"jobs": 2, "per_key": 1, "stagger": 5, "pause": false}
 ```
 
-This example caps spending at $2.
+This example caps spending at US$2.
 
 ```
-python -I -B scripts/run_tool_worker.py --prompt-file task.md --dirs work/b work/c work/d --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 2 --key-file project.key --per-key 1 --control control.json --confirm-count 3 --timeout 600 --out live.jsonl
+python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/b" "WORK/c" "WORK/d" --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 2 --key-file project.key --per-key 1 --control "WORK/control.json" --confirm-count 3 --timeout 600 --out "WORK/live.jsonl"
 ```
 
 - Use one launch per wave, because each launch pays for a probe.

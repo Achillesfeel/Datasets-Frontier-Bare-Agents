@@ -10,7 +10,7 @@ Pick the agent, limit its tools and measure the result.
 ## Choose
 
 - Skip agents for one or two known reads. Script mechanical answers.
-- Use `run_oneshot.py` to judge a complete Prefetch packet without tools.
+- Use `run_oneshot.py` to judge a complete [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet without tools.
 - Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools.
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
 - Use `workflow.py` to propose a locally checked patch to known text files. See the [examples](examples/README.md).
@@ -25,15 +25,16 @@ Pick the agent, limit its tools and measure the result.
 
 ## Plan, then launch
 
-Run examples from this skill folder.
+Run examples from this skill folder. Replace `WORK` with the full path to a job folder outside it.
 
 ```sh
-python -I -B "scripts/run_oneshot.py" --prompt-file steps.md --packet job/packet.md --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
-python -I -B "scripts/workflow.py" plan JOB.json
-python -I -B "scripts/workflow.py" run JOB.json --execute --cap-usd APPROVED_USD
+python -I -B "scripts/run_oneshot.py" --prompt-file "WORK/steps.md" --packet "WORK/packet.md" --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
+python -I -B "scripts/workflow.py" plan "WORK/JOB.json"
+python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPROVED_USD
 ```
 
-- Only `run_oneshot.py` takes `--plan`. Add launch flags from [commands](references/commands.md).
+- Only `run_oneshot.py` takes `--plan`. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan. Add launch flags from [commands](references/commands.md).
+- A workflow job names Prefetch's `job_packet.py` in its `prefetch` key. Only `examples/prepare.py` searches for a sibling clone or matching install.
 - For doers and chains, show the model, count, tools and cap first.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.
 - Ask only for missing facts that block the work.

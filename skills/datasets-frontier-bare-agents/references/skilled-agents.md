@@ -2,7 +2,7 @@
 
 Give a bare doer a skill when the skill's method matters to the job. Otherwise use a plain doer.
 
-- Run commands from the installed skill folder.
+- Run commands from the Bare Agents skill folder, in a clone or an installed copy.
 - Use `python3` instead of `python` on Linux.
 - Replace `<jobs>` and `<skills>` with real folders outside this skill.
 - See [commands](commands.md) for other flags.
@@ -65,7 +65,7 @@ Save this as `<jobs>/task.md`.
 /debugging {NAME} fails its tests. Find the cause, fix it and prove it. Stay in this folder. Stop and report if you need approval.
 ```
 
-After approval, run one job. This plan allows up to $2, covering one probe and one worker but not skill discovery.
+After approval, run one job. This plan allows up to US$2, covering one probe and one worker but not skill discovery.
 
 ```bash
 python -I -B scripts/run_tool_worker.py --prompt-file "<jobs>/task.md" --dirs "<jobs>/trial" --model sonnet --effort medium --tools Bash,Read,Edit,Glob,Grep --skill "<skills>/debugging" --budget-usd 1 --jobs 1 --out "<jobs>/trial.jsonl"
