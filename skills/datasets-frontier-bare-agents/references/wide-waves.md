@@ -15,7 +15,7 @@ python -I -B scripts/calibrate.py
 - Check `battery_saver` and `on_mains` first. Saver mode makes timings misleading.
 - Treat the widths as estimates scaled from one laptop. The script cannot see plan limits, so start at `low`.
 - Write `WORK/task.md` and create the work folders under `WORK`.
-- Put a project name on the first line of `project.key` in each folder. A folder without that file gets its own key, with no warning.
+- Put a project name on the first line of `project.key` in each folder. A folder without that file gets its own key, with no warning. Two agents on one project fought over its shared temp files.
 
 ## Steps that need authority
 
@@ -51,7 +51,7 @@ This example caps spending at US$2.
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/b" "WORK/c" "WORK/d" --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 2 --key-file project.key --per-key 1 --control "WORK/control.json" --confirm-count 3 --timeout 600 --out "WORK/live.jsonl"
 ```
 
-- Use one launch per wave, because each launch pays for a probe.
+- Use one launch per wave, because each launch pays for a probe. Launching one agent at a time ran the load check 198 times, a median of 36 seconds before each agent started work.
 - Keep `jobs` at 16 or below.
 
 ## Resize
@@ -61,6 +61,14 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 - Lower `jobs` to narrow the wave. Running workers still finish.
 - Fix any control warning promptly. Bad values change nothing, and each distinct warning prints once.
 - Compare completions a minute, not CPU use. Narrow the wave if completions stall or fall.
+
+## Keep the wave fast
+
+These come from one run of 198 small doers on one laptop. Compare side by side on your own machine.
+
+- **Normal priority on a CPU with fast and slow cores.** On the i7-13620H (6 fast cores, 4 efficiency cores), Windows put below-normal processes on the slow cores: a guard hook took 0.6 to 0.8 s at normal priority and 21 to 48 s at below-normal. Block time fell from 3-5 minutes to 1-2.5 at normal priority. Start the launcher at normal priority.
+- **Hooks are paid on every tool call of every agent.** The PreToolUse guard hooks took 9 to 33% of agent time in that run, two PowerShell starts per call. Keep guard hooks fast.
+- **Context packets suit the cheaper models.** A `PREFETCH.md` per agent (test commands, the code around the finding, the tests that use it) gave Sonnet about 20% less wall time and 26% less tool time, and Opus nothing (median 2.3 minutes without, 2.7 with). Haiku was not measured. Keep packets small: handing an agent a whole project as a pack cost 28 to 43% more and saved about 10% of the time, on Sonnet and on Fable.
 
 ## Stop
 
@@ -80,6 +88,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 
 ## Merge
 
-- Run only relevant tests in each worker, then the full suite after each merged batch.
+- Run only relevant tests in each worker, then the full suite after each merged batch. Running the whole suite 3 to 4 times per agent took up to 66% of all agent time. With each agent running only the tests that cover its change, and one merge script running the whole suite after each batch and setting aside any patch that breaks it, block time fell from 13-37 minutes to 3-5.
 - Apply overlapping fixes one at a time.
+- Apply patches file by file, and byte for byte. A patch treated as all-or-nothing lost 18 of 36 fixes to one README line. Git Bash's `patch` also refuses every hunk of a file with Windows line endings unless it is given `--binary`: that set aside five good fixes twice.
 - Update shared derived lines once, during the merge.

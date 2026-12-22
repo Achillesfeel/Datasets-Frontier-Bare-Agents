@@ -10,7 +10,7 @@ Give a bare doer a skill when the skill's method matters to the job. Otherwise u
 ## Choose skills
 
 - Pick one core skill and start the prompt with its `/name`.
-- Add a helper only when the job needs it. Stop at three skills.
+- Add a helper only when the job needs it. Stop at three skills, because each description is read on every turn. With `--skill`, doers have started at 7,592 to 10,109 tokens (about 9,900 with two skills and five tools), against 12,300 for `--skills on` with nothing trimmed.
 - Read each `SKILL.md` first, including its approval rules.
 
 |Option|What loads|
@@ -99,7 +99,7 @@ Broaden only after all five pass. List folders explicitly and get approval for t
 
 ## Example profiles
 
-These are untested starting points. Supply the skills yourself.
+These are starting points. Supply the skills yourself. Only the Debugger was confirmed live: sonnet, medium, two skills and five tools, 9,886 tokens at start, 7 turns, 0.08 dollars. It loaded both skills and proved the fix by putting the bug back. Confirm each of the others on a real job before relying on it.
 
 |Agent|Core|Helper|Kind|Model|
 |---|---|---|---|---|

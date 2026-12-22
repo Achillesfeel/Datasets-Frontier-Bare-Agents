@@ -89,6 +89,7 @@ python -I -B scripts/run_chain.py apply "JOB/chain.json" --target "JOB/worktree"
 Config paths are relative to the config file. Command-line paths are relative to the current folder.
 
 - Require `source_root`, `rules_file`, `workflows` and all four `tiers`.
+- Write the rules file as numbered rules with the fixes allowed. It goes into every packet whole.
 - Give each workflow a unique `name` using letters, digits or `_`.
 - Use `files` for one slice or `slices` for a list of file lists. Entries can be files, folders or `*` globs that match only files.
 - Keep each editable file in one workflow to avoid competing decisions.
@@ -118,6 +119,21 @@ The syntax is `run_chain.py {dry,run,apply} CONFIG [w1|w2|w3|w4]`. The stage def
 - The ceiling adds every scheduled agent's budget and one overhead per stage. It is not a price estimate.
 - Each resumed run gets a new cap. Check `spend.jsonl` first.
 - Treat unknown costs as unresolved, not zero.
+- Agents mostly spend far less than their budget. In the run below the budgets came to 52.50 dollars and the spend to 4.92 dollars. Set each budget as the most you would accept one agent spending, then set the cap to match.
+
+Measured once: a chain reviewed skill pages in three workflows, five slices each, against nine rules.
+
+| Tier | Agents | Cost | Time |
+|---|---:|---:|---:|
+| Haiku readers | 30 | 0.19 dollars | 129 s |
+| Sonnet writers | 15 | 1.57 dollars | 80 s |
+| Opus reviewers | 6 | 1.21 dollars | 76 s |
+| Fable deciders | 3 | 1.95 dollars | 90 s |
+| In all | 54 | 4.92 dollars | about 6 minutes |
+
+- All 78 picks that came back were confirmed on their line, and every one of the 54 agents answered.
+- The deciders kept 60 edits. When applied, 52 fitted the files. For 8, the `before` text was no longer there exactly once.
+- The cheap tier is where the breadth goes, and it costs least. The script checks between tiers are what make a cheap reader safe to use.
 
 ## Validate picks through a live bridge
 
