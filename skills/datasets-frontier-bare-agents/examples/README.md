@@ -4,16 +4,18 @@ Start in the directory that holds both clones, `Datasets-Frontier-Prefetch/`
 and `Datasets-Frontier-Bare-Agents/`. The [main README](../../../README.md#try-the-free-plan)
 has the clone commands. [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch)
 has its own guide.
-Use Python 3.10 or newer. Substitute `python3` if needed. Both examples use
+Use Python 3.10 or newer. If the `python` command is not found, type
+`python3` in its place in every command on this page. Both examples use
 fictional inputs and the Python standard library.
 
 ## Prepare and plan for free
 
 ### Choose a public notice
 
-Two writers approach the same book swap from different angles. One speaks to
-someone passing on a finished book, the other to someone looking for a new
-read. Only `notice.txt` can change. The checker compares three lines with
+This job asks two AI writers to rewrite one book swap notice, so one version
+can be chosen. One writes for someone passing on a finished book, the other
+for someone looking for a new read. Only `notice.txt` can change.
+The checker compares three lines with
 the original brief and checks the opening question. Reviewers still need
 to judge the wording and spot any new promises.
 
@@ -24,7 +26,7 @@ python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/
 
 ### Repair a two-file regression
 
-An archive skips its first ten rows and drops its last partial page. The
+An archive skips its first full page of rows and drops its last partial page. The
 review job must fix both functions. Its checker compiles both modules, then
 evaluates just the permitted integer arithmetic against expected row ranges
 for five page sizes. It never imports the candidate code.
@@ -44,8 +46,8 @@ local paths.
 
 1. An explicit `--prefetch PATH/TO/job_packet.py` overrides discovery. If that file is missing, preparation stops.
 2. Without an explicit path, it checks for a matching installed pair. A Bare Agents copy installed at
-   `datasets-frontier-bare-agents/2.6.0` looks for
-   `datasets-frontier-prefetch/1.10.0` under the same parent folder.
+   `datasets-frontier-bare-agents/2.7.0` looks for
+   `datasets-frontier-prefetch/1.11.0` under the same parent folder.
 3. A clone beside the Bare Agents clone, named `Datasets-Frontier-Prefetch`,
    `datasets-frontier-prefetch` or `prefetch`.
 
@@ -71,10 +73,13 @@ python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/
 python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan challenge-job/JOB.json
 ```
 
-For two competing repairs, add `--contest` to the preparation command and
+For two competing repairs, keep `--adversarial`, add `--contest` and
 choose a fresh directory. Each reviewed finalist faces its own challenge.
-The sample ceilings are US$2.45 for one challenged repair and US$3.70 for
-the challenged contest. Check the plan before spending.
+
+```sh
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py paging contest-job --adversarial --contest
+python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan contest-job/JOB.json
+```
 
 The workflow supplies the complete challenge as JSON on standard input.
 The witness reads `input`, `expected`, `observed` and `status`. The workflow
@@ -95,7 +100,7 @@ is shown below.
 ```
 
 Use integers up to 1,000,000. The minimum total is zero. Size and page
-start at one. The row offset is defined even for a page past the end. To
+start at one. `first_row` is always `(page - 1) * size`, even for a page past the end. To
 try the witness offline, save the JSON as `case.json` beside `witness.py`.
 From inside `trial/`, use PowerShell or the shell equivalent below.
 
@@ -109,11 +114,12 @@ python -I -B ../witness.py < ../case.json
 
 | Witness exit | What the workflow does |
 |---|---|
-| 0 | A mismatch was reproduced. Exclude the proposal. If the challenger said `clear`, stop for inspection. |
-| 1 | The actual results match the reference. Keep the proposal eligible even if the challenger predicted a fault. |
-| 2 | Invalid case or unsupported code. Stop for inspection. |
+| 0 | Fault found. The witness reproduced a mismatch. The workflow excludes the proposal. If the challenger said `clear`, the workflow stops for inspection. |
+| 1, with `WITNESS: MATCH` as the last line printed | No fault found. The actual results match the reference. The workflow keeps the proposal eligible, even if the challenger predicted a fault. |
+| 1 without that line, 2 or any other | Crash, invalid case or unsupported code. The workflow stops for inspection. |
 
-Only this input has been checked. The local result appears in
+The witness checks one case only, the `input` in the challenge. Exit 1 does
+not prove the repair is correct. The local result appears in
 `result/builds/witness-<candidate>/check.log` during a workflow run.
 
 ## Run only with approval
@@ -122,19 +128,21 @@ The plan lists the inputs, stages, check command and maximum spend in US
 dollars. Each example job sets Haiku at US$0.30 per worker, and each
 launcher batch adds a US$0.05 probe. The sample plans
 allow up to US$2.70 for the notice or US$1.75 for the repair, including
-probes and conditional steps. Check the current `ceiling_usd` and get
+probes and conditional steps. With a challenge, the sample ceilings are
+US$2.45 for one repair and US$3.70 for the contest. Check the current `ceiling_usd` and get
 approval for the files, model and total before launching. Replan after
 any changes.
 
-Only after approval, replace `APPROVED_USD` with the agreed number and
-choose one job. A run can use paid Claude access and runs the local checker.
+Only after approval, replace `APPROVED_USD` with the approved number and
+choose one job. The number must be at least the plan's `ceiling_usd`. A lower
+cap makes the run exit 3 before any paid call. A run can use paid Claude
+access and runs the local checker.
 
 ```sh
 python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py run notice-job/JOB.json --execute --cap-usd APPROVED_USD
 ```
 
-For the repair, use `paging-job/JOB.json` and its own approved limit. A run
-refuses a cap below the planned ceiling and exits 3 before any paid call.
+For the repair, use `paging-job/JOB.json` and its own approved limit.
 
 Results go to `result/` inside the job directory, such as
 `notice-job/result/`. Read

@@ -9,16 +9,16 @@ For mechanical changes, use a script. For an end-to-end starting point, see
 
 | Recipe | Best fit | What happens |
 |---|---|---|
-| `quick` | A precise change with a strong checker | One writer proposes edits. A failed build stops the run. |
-| `review` | A change that also needs judgement | A reader briefs the writer and the reviewer. Build passing proposals get independent review. |
+| `quick` | A precise change with a strong check | One writer proposes edits. A failed check stops the run. |
+| `review` | A change that also needs judgement | A reader briefs the writer and the reviewer. Proposals that pass the check get independent review. |
 | `adversarial` | A plausible fix can break on a boundary case | After review, an independent challenger tries to refute the proposal with a concrete input. The runner checks the evidence and resolves objections. |
-| `contest` | Several approaches could work | A shared reading goes to 2–10 independent writers. Each proposal gets a build. Passing ones get independent reviews. A blind judge chooses among distinct eligible options. |
+| `contest` | Several approaches could work | A shared reading goes to 2–10 independent writers. The check runs on each proposal. Passing ones get independent reviews. A blind judge chooses among distinct eligible options. |
 | `gated` | A trustworthy check decides the result | The check runs free on the originals first. One writer per rung of a model ladder. The first passing proposal wins, with no review. See [Climb a model ladder](#climb-a-model-ladder). |
 
 All recipes finish locally. The runner repeats the check on a fresh copy before
 emitting a patch. A passing unchanged proposal produces a summary without a patch.
 A review, adversarial or contest job can try **one repair in total**, only when no
-proposal qualifies. It uses a concrete rejection or a failed build, starts again
+proposal qualifies. It uses a concrete rejection or a failed check, starts again
 from the original files and repeats the checks. Missing evidence alone does not
 trigger a paid repair. Reviewers see the reader's brief but never a writer's
 explanation. The contest
@@ -37,8 +37,9 @@ check runs once on the untouched files, in `builds/reader/`, at no model cost.
   brief says what the check found.
 - If it cannot start (the script is missing, say), the run ends with exit 4 before any writer is paid.
 
-`SUMMARY.md` states which happened. The planned ceiling is the same. In a `contest`
-job the writers run whatever the reader says.
+`SUMMARY.md` states which of the three happened. `ceiling_usd` in the plan already
+covers all three, so the approved cap does not change. In a `contest` job the
+writers run whatever the reader says.
 
 ## Set up the job
 
@@ -68,8 +69,9 @@ executing generated code. Start with `src/label.txt` containing `Closed` and a n
 
 - `root`, `output` and `prefetch` are relative to the job file, or absolute.
   Use forward slashes in `files` and
-  `editable`, both relative to `root`. Each entry must already exist. The runner
-  edits only listed lines. Use a non-empty placeholder for a new draft.
+  `editable`, both relative to `root`. Each entry must already exist. A writer can
+  only replace lines that already exist in an `editable` file. For a new file, first
+  create it with one line of placeholder text, then list it.
 - `editable` defaults to `files`. List trusted reference files and tests in
   `files` only, with an explicit `editable` subset for changes.
 - Choose a fresh `output` outside `root`. Another attempt needs another directory.
@@ -148,6 +150,7 @@ intent stood in for a person.
   one-shot fixed 36 of 36 jobs that needed a fix. The check and the ladder fixed
   34 of 36 and stopped twice. Their gain was on jobs where nothing should change:
   6 of 6 left alone, against 2 and 4 of 6. That rests on 3 such jobs run twice.
+  The last 3 of the 24 jobs could not be done as asked, so the right answer was to stop.
 - **Where a check already exists** the ladder alone cost about US$0.01 a job.
   Drafting the check was the dear part (US$0.04 with Sonnet, US$0.09 with Opus).
 
@@ -157,7 +160,8 @@ intent stood in for a person.
 2. Read and correct `BRIEF.draft.md` in `output` with the user. Settle every line ending in
    a question mark. Nothing continues from a draft.
 3. Save the confirmed text, at most 4,000 bytes, and set `brief_file` to its path
-   relative to the job. Choose a fresh `output`, then plan and run. Every prompt
+   relative to the job. Choose a fresh `output`. `plan` and `run` require a `check`.
+   If the job has none, [draft one first](#draft-the-check-from-the-brief). Then plan and run. Every prompt
    that shows the request then shows the brief after it.
 
 **A brief with guess marks is refused.** `workflow.py check`, `plan` and `run` exit 2
@@ -202,10 +206,11 @@ assert, any other error or a module that cannot load prints one line and exits 1
 1. With `brief_file` set, `workflow.py check JOB.json` plans one call for free.
    After approval, add `--execute --cap-usd APPROVED_USD`. Optional `check_model`
    replaces `model`. The job needs no `check` yet. `plan` and `run` require one.
-2. Read `CHECK.draft.py` in `output` before pointing `check` at it. **It is
-   model-written code**, and a build copy is not a sandbox. The command never runs
-   it: `"compiles": true` means only that it parses. In the function form it is also
-   `false`, with a warning, when the reply is not just that function. Compare each assert with the brief.
+2. Read `CHECK.draft.py` in `output` and compare each assert with the brief before
+   pointing `check` at it. **It is model-written code**, and a build copy is not a
+   sandbox. The command never runs it. `"compiles": true` means only that the file
+   parses. `"compiles": false` means the file does not parse or, in the function
+   form, that the reply is not just that function. That second case comes with a warning.
 3. Set `check` to `["python", "-I", "-B", "/absolute/path/CHECK.draft.py"]`, choose
    a fresh `output`, then plan and run. Nothing continues from a draft.
 
@@ -217,7 +222,8 @@ written. Settle it with the user, add it to the brief and draft again.
 Run these commands from the Bare Agents scripts directory,
 `skills/datasets-frontier-bare-agents/scripts`, and substitute the
 job path. Planning validates the configuration and paths. It runs no checker,
-packet builder or model, and writes no files.
+packet builder or model, and writes no files. Write `python3` if `python` is not
+on PATH, here and in every command below.
 
 ```sh
 python -I -B workflow.py plan JOB.json
@@ -226,7 +232,7 @@ python -I -B workflow.py plan JOB.json
 Check the inputs, account, models, instructions and total with the user.
 `ceiling_usd` includes every possible worker budget and a US$0.05 probe per
 launcher batch. This conservative sum includes conditional branches even when
-they cannot run together. Check the current output after editing the job.
+they cannot run together. After any edit to the job, run `plan` again and use the new total.
 The quick example plans one worker and one probe for US$0.35.
 
 Only after explicit approval for the data, model and spend, replace
@@ -325,9 +331,8 @@ Choose `recipe: gated` and list 1–10 models in `ladder`, cheapest first, such 
    no reviewer.
 3. On a failure, the next rung gets the request, the original files, the failed
    proposal and the check exit. It writes a complete repair against the originals.
-   With `"share_check_output": true` the repair also gets the last 2,000 log bytes,
-   which helps it. The default is `false`, as in every recipe: set it only when the
-   log is safe to send.
+   With `"share_check_output": true` the repair also gets the last 2,000 log bytes.
+   See [Set up the job](#set-up-the-job) before you set it.
 4. A malformed reply, invalid edits, `insufficient`, a failed check or a check
    timeout fails the rung. After the last rung, the run stops with exit 6.
    A launch, receipt or budget fault stops the run instead of climbing.
@@ -357,16 +362,20 @@ The script checks the citation, input and verdict. Logical correctness still
 depends on the judgement of the models.
 
 When you have an independent oracle, provide `witness_check` as a trusted
-argument list using the same conventions as `check`. This replaces the paid
+argument list. Write the command as for `check`: no shell, same path rules.
+**The exit codes are the reverse of `check`.** Exit 0 means the witness reproduced
+a mismatch. Exit 1 means it verified a match, and only when the last line it prints is
+`WITNESS: MATCH`. This replaces the paid
 adjudicator and checks **every** challenge, even a clear prediction. It receives
 the challenger object on standard input as UTF-8 JSON, in another fresh copy.
 Derive the right answer independently from the input. Validate the input and
-handle all errors explicitly. Reserve exit 1 exclusively for a verified match.
+handle all errors explicitly. An uncaught Python error exits 1 too, so without that
+line the run stops instead of clearing the candidate.
 
 | Witness exit | Meaning | Action |
 |---|---|---|
 | 0 | Reproduced a mismatch | Exclude the candidate. A contradictory clear claim stops the run. |
-| 1 | Independently verified a match | Clear the candidate, including a false objection. |
+| 1, last line `WITNESS: MATCH` | Independently verified a match | Clear the candidate, including a false objection. |
 | Other | Inconclusive or failed check | Stop. |
 
 ## Inspect the result
@@ -375,7 +384,7 @@ The paths below are inside the job's `output` directory.
 
 - Prefetch writes one numbered `input/packet.md`, `input/src/` and a SHA-256
   manifest. The runner verifies the packet and originals before use. Prefetch
-  exclusions and packet limits apply during the run before any paid step.
+  exclusions and packet limits apply during the run before any paid step. The files together must fit 300,000 bytes, line numbers included. Split a bigger job.
 - A model reply may contain one JSON object, bare or inside one complete
   Markdown fence with three backticks and either no label or `json`.
   Outside prose and extra objects stop the run. The original reply stays on

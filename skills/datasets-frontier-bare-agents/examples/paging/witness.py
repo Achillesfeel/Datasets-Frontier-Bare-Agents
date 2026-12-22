@@ -32,11 +32,14 @@ def replay(reply):
     }
     reference = {"page_count": len(range(0, total, size)), "first_row": (page - 1) * size}
     print(json.dumps({"input": case, "reference": reference, "actual": actual}))
-    return 1 if actual == reference else 0
+    if actual != reference:
+        return 0
+    print("WITNESS: MATCH")
+    return 1
 
 
 if __name__ == "__main__":
-    # A normal Python exception exits 1, which would incorrectly approve a repair.
+    # A crash exits 1 as well, so the workflow also needs the last line WITNESS: MATCH before it accepts a match.
     try:
         code = replay(json.load(sys.stdin.buffer))
     except (Exception, SystemExit) as exc:

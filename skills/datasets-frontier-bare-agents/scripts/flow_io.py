@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import codecs
+import ctypes
 import difflib
 import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -36,8 +38,11 @@ def unique(pairs):
 
 
 def decode_json(text: str):
-    obj = json.loads(text, object_pairs_hook=unique)
-    json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+    try:
+        obj = json.loads(text, object_pairs_hook=unique)
+        json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None
     return obj
 
 
@@ -46,8 +51,9 @@ def load(path: Path):
 
 
 def verify(root: Path, originals: dict[str, bytes]):
+    base = root.resolve()
     for name, data in originals.items():
-        path = root / name
+        path = base / name
         same = path.resolve() == path and path.is_file() and path.read_bytes() == data
         require(same, f"file changed: {name}")
 
@@ -76,7 +82,10 @@ def snapshot(job):
             stderr=subprocess.STDOUT,
             check=False,
         )
-    require(not process.returncode, "Prefetch refused the input. See prefetch.log")
+    require(
+        not process.returncode,
+        f"Prefetch refused the input or failed (exit {process.returncode}). See {out / 'prefetch.log'}",
+    )
     manifest = load(dest / "manifest.json")
     body = (dest / "packet.md").read_bytes()
     originals = {name: (dest / "src" / name).read_bytes() for name in job.files}
@@ -133,12 +142,13 @@ def apply_lines(originals, editable, reply):
         require(isinstance(text, str) and not re.search(r"[\x00\r]", text), "invalid replacement text")
         seen.add((name, line))
         if name not in changed:
-            changed[name] = originals[name].decode("utf-8-sig").splitlines(keepends=True)
+            # Lines end only at LF, as in the packet and in patch(); str.splitlines breaks at form feed and others.
+            changed[name] = re.findall(r"[^\n]*\n|[^\n]+", originals[name].decode("utf-8-sig"))
         lines = changed[name]
         require(1 <= line <= len(lines), f"line outside {name}")
         old = lines[line - 1]
-        ending = old[len(old.rstrip("\r\n")) :]
-        newline = ending or ("\r\n" if b"\r\n" in originals[name] else "\n")
+        ending = re.search(r"(?:\r\n|\n|\r)?\Z", old)[0]  # Only the end of the line: a lone CR inside it is part of the text replaced.
+        newline = ending if ending else ("\r\n" if b"\r\n" in originals[name] else "\n")
         lines[line - 1] = text.replace("\n", newline) + ending
     result = originals.copy()
     for name, lines in changed.items():
@@ -164,6 +174,89 @@ def patch(originals, candidate):
     return "".join(parts)
 
 
+TIMED_OUT = "timeout"  # check_exit for a check stopped at job.timeout. No process can return it itself.
+
+
+def _kernel32():
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = k32.OpenProcess.restype = ctypes.c_void_p
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    return k32
+
+
+def job_object(pid):
+    """On Windows, hold the check in a Job Object so a timeout can stop its descendants. No limits are set.
+    One started before the check is assigned stays outside."""
+    if os.name != "nt":
+        return None
+    k32 = _kernel32()
+    tree = k32.CreateJobObjectW(None, None)
+    handle = k32.OpenProcess(0x0101, False, pid)  # PROCESS_TERMINATE | PROCESS_SET_QUOTA
+    held = bool(tree and handle and k32.AssignProcessToJobObject(tree, handle))
+    if handle:
+        k32.CloseHandle(handle)
+    if tree and not held:
+        k32.CloseHandle(tree)
+    return tree if held else None
+
+
+def parents():
+    """Map every live PID to its parent PID on POSIX, without relying on PATH."""
+    table = {}
+    if Path("/proc/self/stat").exists():
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit():
+                try:
+                    stat = (entry / "stat").read_text("utf-8", errors="replace")
+                    table[int(entry.name)] = int(stat.rpartition(")")[2].split()[1])
+                except (OSError, ValueError, IndexError):
+                    pass  # The process ended while it was being read.
+        return table
+    try:
+        listing = subprocess.run(
+            ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return table
+    for line in listing.decode("ascii", errors="replace").splitlines():
+        pair = line.split()
+        if len(pair) == 2 and pair[0].isdigit() and pair[1].isdigit():
+            table[int(pair[0])] = int(pair[1])
+    return table
+
+
+def send(pid, sig):
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        pass  # Already gone, or not ours to signal.
+
+
+def stop_tree(process, tree):
+    """Stop a timed-out check and the processes it started. One that cut its tie to the check, as a daemon does, can survive."""
+    if tree and _kernel32().TerminateJobObject(tree, 1):
+        return
+    if os.name == "posix":
+        found, level = [], [process.pid]
+        while level:  # Freeze each level before listing its children, so none can fork unseen.
+            for pid in level:
+                send(pid, signal.SIGSTOP)
+            found += level
+            level = [pid for pid, parent in parents().items() if parent in level and pid not in found]
+        for pid in found:
+            send(pid, signal.SIGKILL)
+    process.kill()
+
+
 def build(job, name, candidate, witness=None):
     """Run only the user-supplied check. The copied tree is NOT a sandbox."""
     src = job.output / "builds" / name / "src"
@@ -172,29 +265,50 @@ def build(job, name, candidate, witness=None):
         path = src / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
+        origin = job.root / rel
+        if origin.is_file():
+            # write_bytes drops the mode; a check such as ./run_tests.sh needs its executable bits.
+            bits = origin.stat().st_mode & 0o111
+            if bits:
+                path.chmod(path.stat().st_mode & 0o777 | bits)
     log = src.parent / "check.log"
     # Keep model credentials out of the check's inherited environment.
     keep = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG"}
+    # A POSIX shell may set its locale through these alone, with LANG unset.
+    keep |= {"LC_ALL", "LC_CTYPE"}
     # Toolchains such as go and npm need these to find the user's profile and caches.
     keep |= {"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "XDG_CACHE_HOME"}
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
-    io = {"stdin": subprocess.DEVNULL} if witness is None else {"input": json.dumps(witness).encode()}
+    data = None if witness is None else json.dumps(witness).encode()
     command = job.check if witness is None else job.witness
     with log.open("wb") as f:
-        result = subprocess.run(
+        with subprocess.Popen(
             command,
             cwd=src,
             env=env,
             shell=False,
-            timeout=job.timeout,
+            stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
             stdout=f,
             stderr=subprocess.STDOUT,
-            check=False,
-            **io,
-        )
+        ) as process:
+            tree = job_object(process.pid)
+            try:
+                process.communicate(data, timeout=job.timeout)
+                code = process.returncode
+            except subprocess.TimeoutExpired:
+                # A timeout is a failed check, not a crash: stop the whole tree and report it.
+                stop_tree(process, tree)
+                process.wait()
+                code = TIMED_OUT
+            except BaseException:
+                process.kill()
+                raise
+            finally:
+                if tree:
+                    _kernel32().CloseHandle(tree)
     verify(src, candidate)
-    feedback = {"check_exit": result.returncode}
-    if witness is None and job.share_check_output and result.returncode:
+    feedback = {"check_exit": code}
+    if witness is None and job.share_check_output and code:
         with log.open("rb") as f:
             f.seek(max(0, log.stat().st_size - 2000))
             feedback["check_tail"] = f.read().decode("utf-8", errors="replace")

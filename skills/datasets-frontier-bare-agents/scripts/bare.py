@@ -23,7 +23,7 @@ ONESHOT_PROBE_USD = 0.05
 CONFIRM_ABOVE = 10
 # 429 counts only as a number of its own, not inside a token count, a process id or a request id.
 LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|(?<![a-z0-9])(?<!\d[.,])429(?![a-z0-9]|[.,]\d)|overloaded|"
-                           r"limit reached|quota|hit your \S+ limit", re.I)
+                           r"limit reached|quota|hit your (?:\S+ )?limit", re.I)
 
 # Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
 # ANTHROPIC_* settings. --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
@@ -35,7 +35,11 @@ ENV_ALLOW = ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDA
              # %SystemDrive% or %ProgramData% to the literal text and writes into a folder of that name.
              "SYSTEMDRIVE", "WINDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
              "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH",
-             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
+             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+             # The same facts on POSIX, no secrets. Without them $TMPDIR and $USER expand to nothing in a worker's
+             # commands, temp files go to the shared /tmp, and its tools run in the C locale.
+             "TMPDIR", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES",
+             "LC_NUMERIC", "LC_TIME", "LC_MONETARY")
 ENV_PREFIXES = ("ANTHROPIC_",)
 # The session's own variables: --pass-env does not add these. Without CLAUDECODE a worker does not think it is nested.
 ENV_NEVER = re.compile(r"CLAUDECODE|CLAUDE_PID|CLAUDE_.*(MESSAGING|SESSION).*")
@@ -80,7 +84,7 @@ def error_text(stdout: str) -> str:
     lines = (stdout or "").splitlines()
     try:
         whole = json.loads(stdout or "")
-    except ValueError:
+    except (ValueError, RecursionError):
         whole = None
     if isinstance(whole, dict):                 # one object, possibly printed over several lines
         lines = [json.dumps(whole)]
@@ -88,7 +92,7 @@ def error_text(stdout: str) -> str:
     for line in lines:
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(event, dict) or event.get("type") not in kinds:
             continue
@@ -221,6 +225,7 @@ def _windows_job(pid: int):
 LIVE_TREES: set = set()   # WorkerTree objects whose worker has not ended
 _LIVE_LOCK = threading.Lock()
 DRAIN_SECONDS = 10   # after a stop, the longest wait for the last output
+LEFTOVER_GRACE = 0.5   # after the worker itself ended, the wait for its pipes to close before its leftovers are stopped
 STOPPING = threading.Event()   # set by kill_all_trees: a worker that starts after it is stopped at once
 
 
@@ -236,6 +241,7 @@ class WorkerTree:
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8",
                                      errors="replace", cwd=cwd, env=env, **extra)
         self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
+        self.proc.stdin.reconfigure(newline="")   # Windows would write each \n of the prompt as \r\n
         with _LIVE_LOCK:
             LIVE_TREES.add(self)
         if STOPPING.is_set():   # the launcher began stopping while this worker was being started
@@ -258,14 +264,14 @@ class WorkerTree:
 
     def close(self) -> None:
         """After the worker ended: stop anything it left running and let go of the tree."""
-        with _LIVE_LOCK:
-            LIVE_TREES.discard(self)
         with self.lock:
             if os.name != "nt":
                 self._killpg()
             elif self.job:
                 _kernel32.CloseHandle(self.job)   # kill on close: whatever the worker left behind stops here
                 self.job = None
+        with _LIVE_LOCK:   # only now: a signal that breaks in above still finds the tree in kill_all_trees
+            LIVE_TREES.discard(self)
 
     def _killpg(self) -> None:
         try:
@@ -317,13 +323,52 @@ def kill_all_trees() -> None:
         raise failed[0]
 
 
+def _start_tree(args: list[str], cwd: Path | None, env: dict) -> WorkerTree:
+    """Start a worker from a helper thread while this one only waits. A stop signal or Ctrl+C raises only in the
+    main thread, so it cannot break out of Popen and leave a started worker that LIVE_TREES does not hold.
+    What it raised is raised again once the worker is registered and stopped."""
+    made: dict = {}
+    ready = threading.Event()
+    once = threading.Lock()
+    late: BaseException | None = None
+
+    def start() -> None:
+        if not once.acquire(blocking=False):   # an earlier attempt already starts the worker
+            return
+        try:
+            made["tree"] = WorkerTree(args, cwd, env)
+        except BaseException as exc:   # raised again below, by the caller's own thread
+            made["failed"] = exc
+        finally:
+            ready.set()
+
+    while not ready.is_set():   # an interrupted start may not have started anything; the worker starts only once
+        try:
+            try:
+                threading.Thread(target=start).start()
+            except RuntimeError:   # no new thread can start, for example while Python shuts down
+                start()
+            ready.wait()
+        except BaseException as exc:
+            late = exc
+    tree = made.get("tree")
+    if late is not None:
+        if tree is not None:
+            tree.kill()
+            tree.close()
+        raise late
+    if tree is None:
+        raise made["failed"]
+    return tree
+
+
 def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
     """Like subprocess.run(capture_output=True, text=True), but a timeout or an interrupt stops the worker's whole
     process tree, and whatever the worker left running is stopped when it ends.
 
     A helper thread talks to the worker and this one only waits, in short steps. On Windows communicate() itself
     blocks past its timeout while a worker does not read a large prompt, and it holds back Ctrl+C."""
-    tree = WorkerTree(args, cwd, env)
+    tree = _start_tree(args, cwd, env)
     talk: dict = {}
     done = threading.Event()
 
@@ -338,11 +383,17 @@ def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, in
     try:
         threading.Thread(target=exchange, daemon=True).start()
         end = time.monotonic() + timeout
+        gone = None   # when the worker itself was first seen ended while its pipes were still open
         while not done.wait(max(0.0, min(0.1, end - time.monotonic()))):
             if time.monotonic() >= end:
                 tree.kill()
                 done.wait(DRAIN_SECONDS)   # what the worker wrote before it was stopped
                 raise subprocess.TimeoutExpired(args, timeout, output=talk.get("out"), stderr=talk.get("err"))
+            if gone is None and tree.proc.poll() is not None:
+                gone = time.monotonic()
+            if gone is not None and time.monotonic() - gone >= LEFTOVER_GRACE:
+                tree.kill()   # something the worker started holds its pipes open; the worker's own exit code is kept
+                gone = float("inf")   # once is enough; if the pipes still stay open, the timeout applies as before
         if "failed" in talk:
             raise talk["failed"]
         return subprocess.CompletedProcess(args, tree.proc.returncode, talk["out"], talk["err"])
@@ -355,12 +406,12 @@ def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, in
 
 @contextlib.contextmanager
 def exit_on_signals():
-    """POSIX: each worker leads its own session, so a hang-up or a plain `kill` of the launcher does not reach it.
-    Inside this block those signals become a normal exit, which stops the workers on the way out.
+    """POSIX: each worker leads its own session, so a hang-up, a plain `kill` or a quit (Ctrl+\\) of the launcher
+    does not reach it. Inside this block those signals become a normal exit, which stops the workers on the way out.
     A signal already ignored stays ignored: `nohup` does that so a batch outlives its terminal."""
     old = {}
     if os.name != "nt" and threading.current_thread() is threading.main_thread():
-        for sig in (signal.SIGTERM, signal.SIGHUP):
+        for sig in [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGQUIT") if hasattr(signal, name)]:
             if signal.getsignal(sig) is signal.SIG_IGN:
                 continue
             old[sig] = signal.signal(sig, _exit_on_signal)
@@ -377,7 +428,7 @@ def exit_on_signals():
 def _json_object(stdout: str) -> dict | None:
     try:
         outer = json.loads(stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return outer if isinstance(outer, dict) else None
 

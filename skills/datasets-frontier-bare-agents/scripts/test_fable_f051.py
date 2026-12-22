@@ -57,5 +57,7 @@ def test_f051_no_stale_files_and_failed_write_keeps_cost(case, tmp_path, monkeyp
         assert row["cost_usd"] == 0.5 and row["output_tokens"] == 40
         assert str(blocked) in row["error"]
     else:
-        assert not saved.exists(), "stale recovered file"
-        assert (out.read_text(encoding="utf-8") if out.exists() else None) == ("new answer" if case == "clean" else None)
+        kept = case == "limit"   # a packet not started keeps its earlier paid answer (H026); its row says ok false
+        assert saved.exists() is kept, "stale recovered file"
+        want = {"clean": "new answer", "limit": "old answer"}.get(case)
+        assert (out.read_text(encoding="utf-8") if out.exists() else None) == want

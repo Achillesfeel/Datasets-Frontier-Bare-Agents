@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -212,6 +213,7 @@ def skill_set_key(folder: Path, keep: list[str], stop: threading.Event | None = 
 
     Whatever could make two such folders differ gives the folder itself, so it is never grouped: a kept skill that
     is not on disk, a repository of its own, a link, a setting besides skillOverrides, or a file that cannot be read.
+    Finder's .DS_Store files are left out of the tree: opening a folder writes one, and it is never a skill.
     Setting stop ends the reading at the next file or block; the key is then of no use."""
     root = folder / ".claude"
     tree = []
@@ -219,6 +221,18 @@ def skill_set_key(folder: Path, keep: list[str], stop: threading.Event | None = 
     def check_stop() -> None:
         if stop is not None and stop.is_set():
             raise ValueError("stopped")
+
+    def is_settings(path: Path, name: str) -> bool:
+        """Whether Claude Code would open this file as the folder's settings file."""
+        folded = name.casefold()
+        if folded not in ("settings.json", "settings.local.json"):
+            return False
+        if name == folded:
+            return True
+        try:   # another case: a settings file only where the file system opens it by the lower-case name too
+            return os.path.samefile(path, root / folded)
+        except FileNotFoundError:
+            return False
 
     def read(path: Path) -> None:
         check_stop()
@@ -232,9 +246,11 @@ def skill_set_key(folder: Path, keep: list[str], stop: threading.Event | None = 
             for child in sorted(path.iterdir()):
                 read(child)
         elif stat.S_ISREG(info.st_mode):
+            if path.name == ".DS_Store":   # Finder's view state: never a skill or a setting
+                return
             digest = hashlib.sha256()
-            # casefold: Windows opens Settings.json as settings.json
-            if name.casefold() in ("settings.json", "settings.local.json"):
+            # casefold: Windows opens Settings.json as settings.json; a file system that tells the two apart does not
+            if is_settings(path, name):
                 data = path.read_bytes()
                 if set(json.loads(data)) - {"skillOverrides"}:
                     raise ValueError("other settings")   # a plugin, for one, can be installed for a single path
@@ -307,7 +323,7 @@ def unhide_skills(folder: Path, keep: list[str]) -> None:
     path = folder / ".claude" / "settings.json"
     if not path.exists():
         return
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     overrides = data.get("skillOverrides") if isinstance(data, dict) else None
     if not isinstance(overrides, dict) or not any(overrides.get(k) == "off" for k in keep):
         return
@@ -320,8 +336,13 @@ def hide_skills(folder: Path, names: list[str]) -> None:
     path = folder / ".claude" / "settings.json"
     data = {}
     if path.exists():
-        data = json.loads(path.read_text(encoding="utf-8"))
-    overrides = dict(data.get("skillOverrides") or {})
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: not a JSON object")
+    overrides = data.get("skillOverrides") or {}
+    if not isinstance(overrides, dict):
+        raise ValueError(f"{path}: skillOverrides is not a JSON object")
+    overrides = dict(overrides)
     overrides.update({n: "off" for n in names})
     data["skillOverrides"] = overrides
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -364,7 +385,7 @@ def read_control(path: Path, live: dict, has_keys: bool) -> None:
     except FileNotFoundError:
         warn_once(f"control file {path}: not found{keep}")
         return
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:   # RecursionError: JSON nested too deeply to parse
         warn_once(f"control file {path}: not readable as JSON ({exc}){keep}")
         return
     if not isinstance(data, dict):
@@ -388,9 +409,8 @@ def read_control(path: Path, live: dict, has_keys: bool) -> None:
             live[key] = value
 
 
-_REFUSAL = re.compile(
-    r"permission(?:s)? (?:was |were )?(?:denied|refused)|requested permissions? to use|"
-    r"not allowed to use|denied by (?:the )?user|blocked by (?:a )?PreToolUse", re.I)
+_REFUSAL = re.compile(   # how Claude Code's own permission refusals begin; never free text from a command
+    r"\s*(?:Claude requested permissions? to |Permission to use \S.*? has been denied)", re.S)
 
 
 _HOOK_REFUSAL = re.compile(r"\s*PreToolUse:([\w-]*)")   # how a tool result blocked by a guard hook begins
@@ -465,7 +485,7 @@ def worker_result(stdout: str, work: Path | None = None) -> tuple[dict, dict]:
     With work (the worker's folder), output without tool results is checked against the session's own transcript."""
     outer, models, calls, results, refused = {}, [], {}, {}, set()
     text, last_stop = "", None
-    for line in stdout.splitlines():
+    for line in stdout.split("\n"):   # not splitlines(): it also splits on U+2028, U+2029 and U+0085 inside JSON strings
         try:
             event = json.loads(line)
         except ValueError:
@@ -493,8 +513,8 @@ def worker_result(stdout: str, work: Path | None = None) -> tuple[dict, dict]:
             key = block.get("tool_use_id")
             if role == "user" and block.get("type") == "tool_result" and isinstance(key, str):
                 results[key] = not block.get("is_error")
-                content = block.get("content")
-                if not results[key] and (_REFUSAL.search(str(content)) or _HOOK_REFUSAL.match(result_text(content))):
+                shown = result_text(block.get("content"))
+                if not results[key] and (_REFUSAL.match(shown) or _HOOK_REFUSAL.match(shown)):
                     refused.add(key)
 
     if not outer:
@@ -553,7 +573,7 @@ def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: 
     outer, info = worker_result(stdout)
     info.pop("refusal_error", None)
     session = None
-    for line in stdout.splitlines():
+    for line in stdout.split("\n"):   # as in worker_result
         try:
             event = json.loads(line)
         except ValueError:
@@ -585,6 +605,8 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
         proc = run_tree(cmd, input=prompt, cwd=folder, env=worker_env(), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         return timed_out(row, folder, exc, timeout)
+    except OSError as exc:   # the folder was removed while it waited: one failed row, the other workers go on
+        return row | {"error": f"could not start the worker: {exc}", "cost_usd": 0, "cost_known": True}
     outer, info = worker_result(proc.stdout, folder)
     refusal = info.pop("refusal_error", None)
     unwritten = None
@@ -654,6 +676,12 @@ def main() -> int:
     OPTIONS["json_answer"] = a.json_answer
     for s in a.skill:
         if not (s / "SKILL.md").is_file():
+            try:   # a case-sensitive file system: skill.md is there, but it is not SKILL.md
+                near = sorted(n for n in os.listdir(s) if n != "SKILL.md" and n.casefold() == "skill.md")
+            except OSError:
+                near = []
+            if near:
+                ap.error(f"--skill {s}: found {near[0]}; it must be named exactly SKILL.md")
             ap.error(f"--skill {s}: no SKILL.md in that folder")
     if a.skill:
         a.skills = "on"
@@ -677,7 +705,10 @@ def main() -> int:
     if not 0 <= a.pulse_seconds <= MAX_PULSE:
         ap.error(f"--pulse-seconds must be 0 or more and at most {MAX_PULSE}")
     sources = {s.resolve() for s in a.skill}
-    if len({os.path.normcase(s.name) for s in sources}) != len(sources):   # they would be copied into one folder
+    # Windows and macOS volumes hold names that differ only by case or Unicode form as one folder; Linux keeps them apart.
+    apart = sys.platform not in ("win32", "cygwin", "darwin")
+    fold = (lambda n: n) if apart else (lambda n: unicodedata.normalize("NFC", n).casefold())
+    if len({fold(s.name) for s in sources}) != len(sources):   # they would be copied into one folder
         ap.error("different --skill folders cannot share a name")
     named = list(dict.fromkeys(s.resolve().name for s in a.skill))
     keep = named   # --skill: only the skills given are kept
@@ -699,6 +730,26 @@ def main() -> int:
     if missing:
         print(f"run_tool_worker: not a folder: {', '.join(missing)}", file=sys.stderr)
         return 5
+    # Two spellings of one folder (another case on a case-insensitive volume) resolve to different paths.
+    seen = set()
+    for d in folders:
+        try:
+            info = d.stat()
+        except OSError:
+            continue
+        if info.st_ino and (info.st_dev, info.st_ino) in seen:   # st_ino is 0 where the file system has none
+            ap.error("give each worker a different folder")
+        seen.add((info.st_dev, info.st_ino))
+    # --skill copies into .claude and switches the other skills off in its settings. Through a link, that would change the real project.
+    try:
+        linked = [str(p) for d in folders for p in (d / ".claude", d / ".claude" / "skills", d / ".claude" / "settings.json") if a.skill and _is_link(p)]
+    except OSError as exc:
+        print(f"run_tool_worker: no worker started: cannot look at a worker's .claude folder: {exc}", file=sys.stderr)
+        return 5
+    if linked:
+        print(f"run_tool_worker: {', '.join(linked)} is a link, and --skill would change what it points to; "
+              "put a copy in the worker's folder instead. No worker started.", file=sys.stderr)
+        return 5
     if len(folders) > CONFIRM_ABOVE and a.confirm_count != len(folders):
         print(f"run_tool_worker: {len(folders)} workers would start; pass --confirm-count {len(folders)} to go ahead",
               file=sys.stderr)
@@ -712,7 +763,9 @@ def main() -> int:
         ap.error("empty prompt file")
     executable = shutil.which("claude")
     if executable is None:
-        print("run_tool_worker: the claude CLI is not on PATH", file=sys.stderr)
+        print("run_tool_worker: the claude CLI is not on PATH (a shell alias or function does not count; add the folder "
+              "that holds claude, e.g. ~/.local/bin or ~/.claude/local, to the PATH this launcher is started with)",
+              file=sys.stderr)
         return 5
     hooks = guard_hooks()
     excludes = parent_memory_files(folders) if a.skills == "on" else None
@@ -754,11 +807,40 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
             out.close()   # does nothing when the wave already closed it
 
 
+def _is_link(path: Path) -> bool:
+    """True for a symlink or a Windows junction (a reparse point); False when nothing is there."""
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    # A cloud folder's files are reparse points as well, so only a tag that stands for another path is a link.
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400 and getattr(info, "st_reparse_tag", 0x20000000) & 0x20000000)
+
+
+def fresh_skill_folder(folder: Path, name: str) -> Path:
+    """Where a skill is copied in this working folder, cleared first so the copy matches its source.
+
+    A link left there is removed, never followed, and an old copy is deleted. A link above it raises OSError:
+    deleting or copying through it would reach outside the working folder."""
+    dest = folder / ".claude" / "skills" / name
+    for parent in (dest.parent.parent, dest.parent):
+        if _is_link(parent):
+            raise OSError(f"{parent} is a link, so the copy would leave the working folder")
+    if _is_link(dest):
+        try:
+            os.unlink(dest)
+        except OSError:
+            os.rmdir(dest)   # a junction on a Python whose unlink does not remove one
+    elif dest.is_dir():
+        shutil.rmtree(dest)
+    return dest
+
+
 def run_wave(a, cmd: list[str], folders: list[Path], keep: list[str], template: str, out) -> int:
     try:
         for folder in folders:
             for s in a.skill:
-                shutil.copytree(s, folder / ".claude" / "skills" / s.resolve().name, dirs_exist_ok=True,
+                shutil.copytree(s, fresh_skill_folder(folder, s.resolve().name), dirs_exist_ok=True,
                                 ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
     except OSError as e:   # shutil.Error is one too
         print(f"run_tool_worker: no worker started: cannot copy a skill: {e}", file=sys.stderr)
@@ -777,7 +859,13 @@ def run_wave(a, cmd: list[str], folders: list[Path], keep: list[str], template: 
               ".claude/settings.json", file=sys.stderr)
 
     STOPPING.clear()
-    p = probe(cmd, folders[0], min(a.timeout, 300))
+    # POSIX: the probe leads its own session too, so these signals must stop it from here, as for the wave below.
+    with bare.exit_on_signals():
+        try:
+            p = probe(cmd, folders[0], min(a.timeout, 300))
+        except BaseException:   # interrupted or exiting on a signal: stop the probe's whole tree
+            kill_all_trees()
+            raise
     if p.get("model_ids"):
         print("run_tool_worker: probe models " + ", ".join(p["model_ids"]), file=sys.stderr)
     print("run_tool_worker: probe cost " + (f"${p['cost_usd']:.6f}" if p.get("cost_usd") is not None else "unknown"),
@@ -815,6 +903,10 @@ def run_wave(a, cmd: list[str], folders: list[Path], keep: list[str], template: 
     waiting = list(folders)
     busy: set[Path] = set()   # folders holding a slot: from the scheduler's start until their row is written
     keys = {f: folder_key(f, a.key_file) if a.key_file else str(f) for f in folders}
+    if a.key_file and all(keys[f] == str(f) for f in folders):   # a wrong name, or wrong case on Linux and macOS
+        print(f"run_tool_worker: --key-file {a.key_file}: no folder has that file with a first line (the name must "
+              "match exactly, capitals included, on Linux and macOS); every folder is its own key, so --per-key "
+              "limits nothing", file=sys.stderr)
     live = {"jobs": a.jobs, "per_key": a.per_key, "stagger": 0, "pause": False}   # --control may change these
     last_start = [float("-inf")]   # when the last worker really started
 
@@ -842,12 +934,13 @@ def run_wave(a, cmd: list[str], folders: list[Path], keep: list[str], template: 
                 if r.get("limit_hit"):
                     state["stop"] = True
                 rows.append(r)
-                done = f"done, {r['refused']} tool call(s) refused" if r.get("refused") else "done"
-                print(f"run_tool_worker: {folder.name}: {done if r['ok'] else 'ERROR ' + str(r['error'])}"
-                      f" ({r.get('turns')} turns, {cost})", file=sys.stderr)
+                # The --out line first: it is the durable record, and the progress print fails on a closed stderr.
                 if out and not out.closed:   # closed only if the launcher gave up waiting for this worker on its way out
                     out.write(json.dumps(r, ensure_ascii=False) + "\n")
                     out.flush()
+                done = f"done, {r['refused']} tool call(s) refused" if r.get("refused") else "done"
+                print(f"run_tool_worker: {folder.name}: {done if r['ok'] else 'ERROR ' + str(r['error'])}"
+                      f" ({r.get('turns')} turns, {cost})", file=sys.stderr)
             except BaseException as exc:   # a full disk or a closed stderr: raised again in the main thread
                 state.setdefault("crash", exc)
             # The slot frees only now, so a limit this worker hit stops the next start, and the row is counted.

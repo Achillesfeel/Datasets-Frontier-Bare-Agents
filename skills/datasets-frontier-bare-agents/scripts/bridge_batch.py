@@ -6,8 +6,10 @@ Every request is one the bridge itself takes, and gets the answer `bridge.py` wo
   python bridge_batch.py --bridge BRIDGE INDEX REQUESTS.json
 
 Examples:
-  python bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" .prefetch/live asks.json
-  python bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" .prefetch/live asks.json > answers.md
+  python bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "LANE/index" asks.json
+  python bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "LANE/index" asks.json > answers.md
+INDEX is the full path to the `index` folder inside a Prefetch lane (the one holding LIVE.json); keep the lane
+outside the project.
 
 REQUESTS.json is a list (or one object) of these:
   {"do": "confirm", "path": "src/a.py", "line": 12, "quote": "words copied from that line"}
@@ -16,8 +18,10 @@ REQUESTS.json is a list (or one object) of these:
   {"do": "ask",     "report": "plain words", "max_bytes": 24000}
   {"do": "copies",  "path": "src/a.py"}
 Only these read-only requests are taken; status, refresh and stop are not.
-The answer, on standard output, has one part for each request, in order: `## Request N: <do>`, then the answer.
-A request that is malformed or that the holder refuses gets REFUSED in its part, and the rest go on.
+The answer, on standard output, has one part for each request, in order: `## Request N: <do> [TOKEN]`, then the answer.
+TOKEN is 32 hex digits, new each run and the same in every header; the first line of the output is a real header,
+so a line in an answer that lacks that token is not a header. Answers stay word for word.
+A request that is malformed or that the holder refuses gets REFUSED on one line in its part, and the rest go on.
 
 The bridge's `call` is loaded once and every request asked in this process, the way run_chain.py confirms picks.
 A bridge that cannot be loaded safely runs as one `bridge.py` process for each request; the answers are the same.
@@ -27,6 +31,7 @@ import argparse
 import contextlib
 import io
 import json
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -116,11 +121,14 @@ def in_process(mod, index, do, p):
     try:
         with contextlib.redirect_stdout(said):
             out = mod.call(index, "/" + do, p)
+        return "\n".join(shown(do, p, out)) + "\n"
     except SystemExit as exc:
         if exc.code == 3:
             raise NotLive(said.getvalue().strip())
-        raise Refused(f"the holder refused: {said.getvalue().strip()[:300]}")
-    return "\n".join(shown(do, p, out)) + "\n"
+        raise Refused(f"the holder refused: {' '.join(said.getvalue().split())[:300]}")
+    except (OSError, LookupError, AttributeError) as exc:
+        # bridge.py would exit 1 here and by_process would refuse it; one line cannot forge a part.
+        raise Refused(f"the bridge failed: {type(exc).__name__}: {' '.join(str(exc).split())[:300]}") from None
 
 
 def by_process(bridge, index, do, p):
@@ -129,15 +137,20 @@ def by_process(bridge, index, do, p):
             "find": [p.get("text"), "--limit", str(p.get("limit"))],
             "ask": [p.get("report"), "--max-bytes", str(p.get("max_bytes"))],
             "copies": [p.get("path")]}[do]
-    r = subprocess.run([sys.executable, "-I", "-B", str(bridge), str(index), do, *args], capture_output=True,
-                       timeout=600, stdin=subprocess.DEVNULL, check=False)
+    try:
+        r = subprocess.run([sys.executable, "-I", "-B", str(bridge), str(index), do, *args], capture_output=True,
+                           timeout=600, stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise Refused("the bridge did not answer in 600 seconds") from None
+    except OSError as exc:  # for one, a request too long for a command line
+        raise Refused(f"the bridge could not be started: {' '.join(str(exc).split())[:300]}") from None
     text = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
     # Usage errors and tracebacks go to standard error and end with the reason; one line cannot forge a part.
     why = text.strip()[:300] or " ".join(r.stderr.decode("utf-8", "replace").split())[-300:]
     if r.returncode == 3:
         raise NotLive(why)
     if r.returncode != 0:
-        raise Refused(f"the bridge exited {r.returncode}: {why}")
+        raise Refused(f"the bridge exited {r.returncode}: {' '.join(why.split())}")
     return text
 
 
@@ -156,7 +169,7 @@ def main(argv=None):
         ap.error(f"no bridge at {a.bridge}")
     try:
         reqs = json.loads(Path(a.requests).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"bridge_batch: {a.requests} is not a JSON file it can read: {exc}", file=sys.stderr)
         return 2
     if isinstance(reqs, dict):
@@ -165,6 +178,7 @@ def main(argv=None):
         print("bridge_batch: the file must hold a list of requests, or one request", file=sys.stderr)
         return 2
     mod = load_bridge(a.bridge)
+    token = secrets.token_hex(16)  # new each run, so a line inside an answer cannot pass for a header
     parts = []
     for n, req in enumerate(reqs, 1):
         do = label(req)
@@ -177,8 +191,10 @@ def main(argv=None):
                   file=sys.stderr)
             return 3
         except (Refused, ValueError, TypeError) as exc:
-            text = f"REFUSED: {exc}\n"
-        parts.append(f"## Request {n}: {do}\n{text}")
+            text = f"REFUSED: {' '.join(str(exc).split())}\n"
+        except Exception as exc:  # anything else one request raised: that request is refused and the rest go on
+            text = f"REFUSED: {' '.join(f'{type(exc).__name__}: {exc}'.split())[:300]}\n"
+        parts.append(f"## Request {n}: {do} [{token}]\n{text}")
     print("\n".join(parts), end="")
     return 0
 

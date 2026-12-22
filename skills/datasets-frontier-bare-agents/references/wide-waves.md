@@ -2,11 +2,11 @@
 
 A wide wave suits agents that start small and spend most of their time on local tools. For anything else, follow [SKILL.md](../SKILL.md). See [commands.md](commands.md#control-a-wide-wave) for all flags.
 
-Run commands from the Bare Agents skill folder, in a clone or an installed copy. Use `python3` on Linux. Replace `WORK` with the full path to a job folder outside the project and skill folders.
+Run commands from the Bare Agents skill folder, in a clone or an installed copy. Use `python3` on Linux and macOS. Replace `WORK` with the full path to a job folder outside the project and skill folders.
 
 ## Free steps
 
-- Read the machine and its suggested widths. This calls no model.
+- Read the machine and its suggested widths. The timed check takes about 6 seconds and calls no model.
 
 ```
 python -I -B scripts/calibrate.py
@@ -22,8 +22,7 @@ python -I -B scripts/calibrate.py
 - Get approval for every launch, including reruns. The launcher prints its plan, then starts a paid probe without asking.
 - Agree on folders, tools, width and total cap. The total cap is `--budget-usd` times one more than the folder count, because the probe gets a worker's budget.
 - Get approval before exceeding any agreed limit.
-- Name only the tools the task needs. Workers use them without prompting, and `Bash` can reach outside the folder.
-- Treat a copied work folder as a copy, not a sandbox.
+- Name only the tools the task needs. Workers use them without prompting, and `Bash` can reach outside the folder. A copied work folder does not stop this.
 
 ## Check one folder first
 
@@ -34,12 +33,12 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 ```
 
 - Look for `load check passed`, `1/1 finished cleanly` and exit code 0.
-- Confirm the `guards` line shows the hooks you expect. The launcher passes on existing PreToolUse hooks unchanged.
+- Confirm the `guards` line shows the hooks you expect. A PreToolUse hook is a check that runs before each tool call. Workers still run your existing PreToolUse hooks, and the launcher does not change them.
 - Read `WORK/a/result.json`. A clean finish does not prove a correct answer.
 
 ## Launch a bounded wave
 
-Save `WORK/control.json` as UTF-8. Its values override the launch flags.
+Save `WORK/control.json` as UTF-8. Its values override the launch flags. `jobs` is how many run at once, `per_key` how many of one key, `stagger` the seconds between two starts, and `pause` holds new starts.
 
 ```json
 {"jobs": 2, "per_key": 1, "stagger": 5, "pause": false}
@@ -52,6 +51,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 ```
 
 - Use one launch per wave, because each launch pays for a probe. Launching one agent at a time ran the load check 198 times, a median of 36 seconds before each agent started work.
+- `--confirm-count` is the number of folders in `--dirs`, 3 here. It is needed only above 10 folders, and there a wrong number exits 5.
 - Keep `jobs` at 16 or below.
 
 ## Resize
@@ -91,4 +91,4 @@ These come from one run of 198 small doers on one laptop. Compare side by side o
 - Run only relevant tests in each worker, then the full suite after each merged batch. Running the whole suite 3 to 4 times per agent took up to 66% of all agent time. With each agent running only the tests that cover its change, and one merge script running the whole suite after each batch and setting aside any patch that breaks it, block time fell from 13-37 minutes to 3-5.
 - Apply overlapping fixes one at a time.
 - Apply patches file by file, and byte for byte. A patch treated as all-or-nothing lost 18 of 36 fixes to one README line. Git Bash's `patch` also refuses every hunk of a file with Windows line endings unless it is given `--binary`: that set aside five good fixes twice.
-- Update shared derived lines once, during the merge.
+- Leave lines that every worker would change, such as a count, an index or a version number, to one edit after the merge.

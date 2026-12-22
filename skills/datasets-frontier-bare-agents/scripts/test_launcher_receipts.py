@@ -250,7 +250,8 @@ def test_last_invocation_controls_recovery(tmp_path, monkeypatch, denied, revers
 
 
 def test_refusal_without_confirmed_recovery_fails(tmp_path, monkeypatch):
-    error = {"type": "tool_result", "tool_use_id": "a", "is_error": True, "content": "Permission denied"}
+    error = {"type": "tool_result", "tool_use_id": "a", "is_error": True,
+             "content": "Claude requested permissions to use Read, but you haven't granted it yet."}
     for data in (
         events(RESULT | {"permission_denials": [{"tool_name": "Read"}]}),
         events({"type": "user", "message": {"content": [error]}}, RESULT),

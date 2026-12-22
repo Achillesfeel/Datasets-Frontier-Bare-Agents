@@ -177,6 +177,7 @@ PICKS = [
 def chain_for(bridge, live):
     c = run_chain.Chain.__new__(run_chain.Chain)
     c.args = SimpleNamespace(bridge=str(bridge), live_index=str(live))
+    c.bridge_failures = []
     return c
 
 

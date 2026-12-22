@@ -15,6 +15,7 @@ def test_f080_only_a_check_that_never_started_stops_the_run(tmp_path, monkeypatc
         monkeypatch.setattr(workflow, "build", lambda *args: {"check_exit": code})
         job = SimpleNamespace(check=check, ladder=[])
         run = SimpleNamespace(job=job, stages=[], originals={}, out=tmp_path)
+        run.timed = lambda event, name, files: workflow.Run.timed(run, event, name, files)
         try:
             workflow.Run.check_untouched(run, "baseline")
         except workflow.Stop:
@@ -43,7 +44,8 @@ def test_f080_only_a_check_that_never_started_stops_the_run(tmp_path, monkeypatc
     assert stopped(2, "C:\\Users\\O'Brien\\Python312\\python.exe: " + missing, direct)
     assert stopped(1, "C:\\Program Files\\Python312\\python.exe: " + missing, shell)
     assert stopped(1, "python : C:\\Python312\\python.exe: " + missing, shell)
-    assert stopped(1, "python3.12: " + missing + "tox: exit 2\n", tox)
+    # `python -m tox` opens no script file of its own, so the message came from a check that ran (H048).
+    assert not stopped(1, "python3.12: " + missing + "tox: exit 2\n", tox)
     assert stopped(1, cmd, ["cmd", "/c", "nope"])
     assert stopped(1, cmd.replace("nope", '"C:\\my tools\\nope"'), ["cmd", "/c", "nope"])
 
