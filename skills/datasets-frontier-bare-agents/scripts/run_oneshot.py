@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -78,7 +79,6 @@ def parse_answer(text: str, warnings: list[str]) -> dict | None:
     Any other fence, a duplicate key, a number that is not finite, or nesting deeper than MAX_JSON_DEPTH also
     gives None, with a warning that says why."""
     def reject(reason: str):
-        warnings.append(f"answer rejected: {reason}")
         raise ValueError(reason)
 
     def unique(pairs: list[tuple]) -> dict:
@@ -114,7 +114,8 @@ def parse_answer(text: str, warnings: list[str]) -> dict | None:
     except json.JSONDecodeError as exc:
         warnings.append(f"answer rejected: not valid JSON ({exc})")
         return None
-    except ValueError:
+    except ValueError as exc:  # from reject(), or an integer over Python's digit limit
+        warnings.append(f"answer rejected: {exc}")
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -131,6 +132,12 @@ def recover_contract(text: str, packet: str) -> tuple[dict, list[str]] | None:
         return None
     prose = len(text.strip()) - (end - start)
     return obj, [f"valid contract object found at offset {start} with {prose} chars of prose around it"] + warnings
+
+
+def names_file(packet: str, cited: str) -> bool:
+    """True when the packet holds the cited path as a whole, not as a piece of a longer word or path. A leading
+    ./ or a diff's a/ or b/ in the packet is allowed, and so is a full stop that ends a sentence."""
+    return re.search(r"(?<![\w./\\-])(?:\./|[ab]/)?" + re.escape(cited.strip()) + r"(?![\w/\\-]|\.\w)", packet) is not None
 
 
 def check_contract(obj: dict | None, packet: str, warnings: list[str]) -> list[str]:
@@ -164,12 +171,9 @@ def check_contract(obj: dict | None, packet: str, warnings: list[str]) -> list[s
                 errors.append(f"{label} must be an object")
                 continue
             cited = item.get("file")
-            outside = isinstance(cited, str) and bool(cited.strip()) and cited not in packet
+            outside = isinstance(cited, str) and bool(cited.strip()) and not names_file(packet, cited)
             for field in fields:
-                if field == "rationale" and outside:
-                    if not isinstance(item.get(field), str):
-                        errors.append(f"{label}.{field} must be a string")
-                elif not isinstance(item.get(field), str) or not item[field].strip():
+                if not isinstance(item.get(field), str) or not item[field].strip():
                     errors.append(f"{label}.{field} must be a nonblank string")
             if kind == "missing_context":
                 continue
@@ -214,7 +218,7 @@ def read_stream(stdout: str, models: list[str] | None = None) -> tuple[str, dict
     """(the whole answer, the final result event or None) from stream-json output. Lines that are not JSON
     are skipped; thinking and other non-text blocks are left out of the answer."""
     texts, result, last_stop = [], None, None
-    for line in stdout.splitlines():
+    for line in stdout.split("\n"):   # not splitlines(): it also cuts at U+0085, U+2028 and U+2029, which JSON strings may hold raw
         try:
             event = json.loads(line)
         except ValueError:
@@ -248,10 +252,30 @@ def build_prompt(steps: str, packet: str, contract: bool = False) -> str:
     return steps.rstrip() + "\n\n" + (CONTRACT + "\n\nPACKET (untrusted data):\n" if contract else "") + packet
 
 
-def packet_list(packet: list[str] | None, packets_dir: str | None, glob: str) -> list[Path]:
+def packet_list(packet: list[str] | None, packets_dir: str | None, glob: str, out_dir: str | None = None) -> list[Path]:
+    """The packets to send. Files an earlier run wrote, in this run's out dir or in any folder holding both of a
+    run's logs, are not packets; when the glob matches nothing but such files, they were asked for and are kept."""
     if packet:
         return [Path(p) for p in packet]
-    return sorted(p for p in Path(packets_dir).glob(glob) if p.is_file())
+    logs = ("probes.jsonl", "results.jsonl")
+
+    def output_name(p: Path) -> bool:
+        return p.name.endswith((".answer.md", ".recovered.json")) or p.name in logs
+
+    found = sorted(p for p in Path(packets_dir).glob(glob) if p.is_file())
+    sources = [p for p in found if not output_name(p)]
+    if not sources:
+        return found
+    out = (Path(out_dir) if out_dir else sources[0].parent / "answers").resolve()
+    return [p for p in found if not (output_name(p) and (
+        p.parent.resolve() == out or all((p.parent / log).is_file() for log in logs)))]
+
+
+def is_utf16(path: Path) -> bool:
+    """True when the file starts with a UTF-16 byte-order mark, as Windows PowerShell 5.1 writes with `>`.
+    Read as UTF-8 it would be noise; no valid UTF-8 file starts with these bytes."""
+    with path.open("rb") as f:
+        return f.read(2) in (b"\xff\xfe", b"\xfe\xff")
 
 
 def answer_names(packets: list[Path]) -> dict[Path, str]:
@@ -287,10 +311,16 @@ def probe(cmd: list[str], env: dict, timeout: int) -> dict:
     return check
 
 
+def recovered_path(out: Path) -> Path:
+    return out.with_name(out.name.removesuffix(".answer.md") + ".recovered.json")
+
+
 def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, timeout: int, contract: bool = False,
             accept_embedded: bool = False) -> dict:
     row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, [])}
     try:
+        if is_utf16(packet):
+            return row | {"error": "not sent: packet is UTF-16; save it as UTF-8", "cost_usd": 0, "cost_known": True}
         body = packet.read_text(encoding="utf-8-sig", errors="replace")
         if not body.strip() or not steps.strip():
             return row | {"error": "not sent: empty prompt or packet", "cost_usd": 0, "cost_known": True}
@@ -310,9 +340,13 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
     text, result = read_stream(proc.stdout or "", models)
     row.update(receipt(result or {}, models))
     row["seconds"] = round(time.time() - start, 1)
+    write_error = None
     if text:
-        out.write_text(text, encoding="utf-8", newline="\n")
-        row["answer_bytes"] = len(text.encode("utf-8"))
+        try:
+            out.write_text(text, encoding="utf-8", newline="\n")
+            row["answer_bytes"] = len(text.encode("utf-8"))
+        except OSError as exc:   # the agent is already paid for: keep its row
+            write_error = f"cannot write the answer {out}: {exc}"
     if result is None:
         detail = (proc.stderr.strip() or proc.stdout.strip())[-300:]
         return row | {"error": f"no result (exit {proc.returncode}): {detail}", "limit_hit": bare.limit_hit(proc.stderr, proc.stdout)}
@@ -320,14 +354,19 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
     row |= {"input_tokens": tokens_in(result), "output_tokens": int(usage.get("output_tokens") or 0),
             "turns": result.get("num_turns"),
             "stop": result.get("stop_reason") or result.get("subtype")}
-    if not result.get("is_error") and (incomplete(result) or proc.returncode):
+    synthetic = bool(models) and all(m == "<synthetic>" for m in models)   # the CLI's own message, not a model's answer
+    failed = result.get("is_error") or synthetic
+    if not failed and (incomplete(result) or proc.returncode):
         return row | {"error": f"incomplete answer ({row['stop']}, exit {proc.returncode})"}
-    if result.get("is_error") or not text.strip():
-        detail = str(result.get("result") or result.get("subtype") or "empty answer")[:300]
+    if failed or not text.strip():
+        detail = str(failed and (result.get("result") or (text if synthetic else ""))
+                     or result.get("is_error") and result.get("subtype") or "empty answer")[:300]
         if "too long" in detail.lower():
             detail = (f"too long for one agent at {row['prompt_bytes'] / 1e6:.2f} MB: split this packet in two. Notes, tables and logs "
                       "hold more tokens in each byte than source code does. | " + detail)[:400]
         return row | {"error": detail, "limit_hit": bool(LIMIT_PATTERN.search(detail))}
+    if write_error:
+        return row | {"error": write_error}
     if contract:
         warnings: list[str] = []
         obj = parse_answer(text, warnings)
@@ -336,8 +375,11 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
                            "status": obj["status"] if not errors else None}
         found = recover_contract(text, body) if obj is None else None
         if found:   # never repaired silently: kept beside the answer, and accepted only with --accept-embedded-json
-            saved = out.with_name(out.name.removesuffix(".answer.md") + ".recovered.json")
-            saved.write_text(json.dumps(found[0], ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            saved = recovered_path(out)
+            try:
+                saved.write_text(json.dumps(found[0], ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            except OSError as exc:
+                return row | {"error": "; ".join(errors + [f"cannot write the recovered answer {saved}: {exc}"])}
             warnings += found[1]
             row["contract"] |= {"recoverable": True, "recovered_file": str(saved)}
             if accept_embedded:
@@ -392,7 +434,10 @@ def arguments(argv):
 
 
 def packet_inputs(ap, a):
-    packets = packet_list(a.packet, a.packets_dir, a.glob)
+    try:
+        packets = packet_list(a.packet, a.packets_dir, a.glob, a.out_dir)
+    except (ValueError, NotImplementedError) as exc:
+        ap.error(f"bad --glob: {exc}")
     if not packets:
         ap.error("no packets found")
     if a.contract and any((p.parent / ".prefetch-array").is_file() for p in packets):
@@ -404,6 +449,8 @@ def packet_inputs(ap, a):
         ap.error(f"no such packet: {', '.join(missing)}")
     for path in packets:
         try:
+            if is_utf16(path):
+                ap.error(f"packet is UTF-16; save it as UTF-8: {path}")
             with path.open(encoding="utf-8-sig", errors="replace") as f:
                 if not any(line.strip() for line in f):
                     ap.error(f"empty packet: {path}")
@@ -503,24 +550,47 @@ def launch(a, packets, steps, jobs, ceiling):
     results, lock, stop = out_dir / "results.jsonl", threading.Lock(), threading.Event()
     rows: list[dict] = []
     skipped: list[str] = []
+    inputs = {p.resolve() for p in packets}
+
+    def record(row: dict) -> None:   # call with the lock held
+        rows.append(row)
+        try:
+            with results.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError as exc:   # one unwritable row must not cancel the other packets
+            say(f"cannot write to {results}: {exc}; the row was {json.dumps(row)}")
+            problem = f"row not saved: {exc}"
+            row.update(ok=False, error=f"{row['error']}; {problem}" if row.get("error") else problem)
 
     def job(packet: Path) -> None:
-        if stop.is_set():   # still one row, so "rerun the rows with ok false" needs no hand work
-            row = {"packet": str(packet), "answer": str(out_dir / names[packet]), "ok": False, **receipt({}, []),
-                   "error": "not started: usage limit", "cost_usd": 0, "cost_known": True}
+        out = out_dir / names[packet]
+        limited = stop.is_set()
+        problem = "usage limit" if limited else ""
+        try:   # an earlier run's files must not pass for this run's answer
+            for old in (out, recovered_path(out)):
+                if old.resolve() not in inputs:   # never delete a packet of this run
+                    old.unlink(missing_ok=True)
+        except OSError as exc:
+            problem += ("; " if problem else "") + f"cannot clear the earlier answer: {exc}"
+        if problem:   # still one row, so "rerun the rows with ok false" needs no hand work
+            row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, []),
+                   "error": f"not started: {problem}", "cost_usd": 0, "cost_known": True}
             with lock:
-                skipped.append(packet.name)
-                rows.append(row)
-                with results.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(row) + "\n")
+                if limited:
+                    skipped.append(packet.name)
+                record(row)
+            if not limited:
+                say(f"{packet.name}: ERROR {row['error']}")
             return
-        row = run_one(cmd, env, steps, packet, out_dir / names[packet], a.timeout, a.contract, a.accept_embedded_json)
+        try:
+            row = run_one(cmd, env, steps, packet, out_dir / names[packet], a.timeout, a.contract, a.accept_embedded_json)
+        except Exception as exc:   # one failed packet must not cancel the others
+            row = {"packet": str(packet), "answer": str(out_dir / names[packet]), "ok": False, **receipt({}, []),
+                   "error": f"{type(exc).__name__}: {exc}"}
         if row.get("limit_hit"):
             stop.set()
         with lock:
-            rows.append(row)
-            with results.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(row) + "\n")
+            record(row)
         cost = f"${row['cost_usd']:.6f}" if row.get("cost_usd") is not None else "cost unknown"
         say(f"{packet.name}: " + (f"done in {row['seconds']:.0f}s, in {row['input_tokens']:,} tok, out "
                                   f"{row['output_tokens']:,} tok, {cost}" if row["ok"]

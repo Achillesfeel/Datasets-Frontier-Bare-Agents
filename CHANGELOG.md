@@ -18,11 +18,77 @@
 - SKILL.md gives the measured route for a vague change: a brief the user has corrected, a check drafted by Opus or Sonnet (`check_model`; Haiku could not) for the user to read, then `gated` with a model ladder. Measured on 24 jobs run twice with a simulated user, with `stop_if_baseline_passes` and `share_check_output` set to `true` (both default to `false`): 47 of 48 correct, one stopped, no wrong patch delivered. Nobody read the drafted checks in any measured run. With the draft brief left unread, 48 runs gave 14 correct and 30 wrong patches.
 - `workflow.py plan` and `run` take an opt-in `--reuse PRIOR_OUTPUT`. A rerun into a fresh `output` keeps every finished stage whose inputs are identical (file bytes, request, brief, recipe, model, effort, prompt text and earlier evidence) and pays only for the rest. Reused stages are marked in `result.json` and `SUMMARY.md` and left out of the new cost. If reuse the plan relied on fails at run time, the run stops with exit 4 before paying for that stage.
 - In `review` and `adversarial`, a reader verdict of unchanged now runs the check once on the untouched files at no model cost. If it passes, no writer is called and the verdict goes to the reviewer as candidate `reader`. If it fails, the writer runs and is told what the check found. If it cannot start, the run ends with exit 4 before any writer is paid. The reader's brief reaches every reviewer, and `"stages": {"read": false}` drops the reader in `review`. **Behaviour change:** `selected` can now be `reader`.
-- Every `claude` start, the load-check probe included, is stopped as a whole process tree on `--timeout` or Ctrl+C, also behind an npm `claude.cmd` shim on Windows. A 5 second timeout used to wait 40 seconds for the agent. **Behaviour changes:** a probe that times out on a usage limit exits 11, not 12, and the doer's probe obeys a `--timeout` below 300 seconds. A signal already ignored stays ignored, so a batch under `nohup` outlives its terminal. The POSIX branch is written but was not run on this Windows PC.
+- Every `claude` start, the load-check probe included, is stopped as a whole process tree on `--timeout` or Ctrl+C, also behind an npm `claude.cmd` shim on Windows. A 5 second timeout used to wait 40 seconds for the agent. **Behaviour changes:** a probe that times out on a usage limit exits 11, not 12, and the doer's probe obeys a `--timeout` below 300 seconds. A signal already ignored stays ignored, so a batch under `nohup` outlives its terminal. Tested on Windows. The timeout, Ctrl+C and `nohup` cases have not been run on Linux or macOS yet.
 - `workflow.py brief` accepts a job without `check`, as `workflow.py check` does. `plan` and `run` still require it.
 - `workflow.py check` treats an `UNDECIDED:` first line as undecided in any case and behind `#`, `*`, backticks or spaces. Such a reply was saved as a check that could pass everything.
 - Shared skill discovery recognises `.claude/settings.json` and `settings.local.json` in any letter case, so folders whose settings hold more than `skillOverrides` are never grouped.
 - `workflow.py check`, `plan` and `run` exit 2 before any model call when a line of `brief_file` still ends with a question mark. The new job key `allow_unconfirmed_brief` set to `true` goes on and records `unconfirmed_brief_lines` in the plan and `result.json`. **Behaviour change: a confirmed brief that keeps such a line is now refused.** `workflow.py brief` says how many lines are marked.
+- A review of every function, one builder and one reviewer for each finding, fixed 60 faults. Each code fix has a test that failed before it.
+
+  <details><summary>The 60 fixes</summary>
+
+  - A worker failure is no longer reported as a usage limit just because the digits 429 appear inside a longer number or an id.
+  - A repeated stop signal or Ctrl+C while a launcher is stopping its workers no longer leaves some of them running.
+  - The load-check probe now returns its documented error result, instead of a traceback, when the worker command cannot be started or its working folder does not exist.
+  - The load check now reports a failed probe, including any rate limit, when the worker's reply is not a result with a readable token count, instead of recording a start load of 0 or crashing.
+  - When bridge_batch.py runs the bridge as a separate process and it fails with nothing on standard output, the message now gives the reason from standard error instead of being empty.
+  - bridge_batch.py no longer crashes at startup when Python runs with -OO or PYTHONOPTIMIZE=2.
+  - On Linux, calibrate.py no longer says a machine without a battery is running on battery when its only listed power supplies are idle USB or wireless ports.
+  - The calibrate.py probe now uses at most 60 worker processes on Windows, so it no longer fails or hangs on machines with more than about 60 logical processors.
+  - calibrate.py now scales its settings to the processors and memory that CPU affinity and control group limits allow the process, and skips the timed probe for --volume when battery saver is on.
+  - calibrate.py now names each of free memory, mains or battery, and battery saver that it could not measure, instead of saying so only when all three were missing.
+  - A candidate file that the check command deletes or replaces with a directory is now reported as "file changed" instead of raising a raw operating system error.
+  - A model reply whose edit has a non-string file name is now always rejected with the usual "edit outside editable paths" error instead of a possible TypeError.
+  - Generated patches now stay applicable when a changed file contains a form feed, lone carriage return, U+2028 or another non-LF line separator.
+  - Local checks now receive the variables that locate the user's home, profile and cache folders, so tools such as go and npm can run, while credential variables are still withheld.
+  - run_chain.py no longer writes stray code fences into a file when an agent wraps both the before and after text of an edit in fences; an edit whose fences are unclear is thrown out with a reason.
+  - run_chain.py now imports a bridge in its own process only when the bridge's top level does no work beyond imports and definitions, and a bridge that exits while loading falls back to one process a pick instead of ending the chain.
+  - run_chain.py now accepts a pick or edit whose path matches a file exactly even when a longer path ends the same way, and no longer applies one addressed to a different directory to a file that only shares its name.
+  - Glob entries in a run_chain.py config now skip hidden files and __pycache__, as folder entries do, unless the pattern names them explicitly.
+  - run_chain.py now refuses an input file that is not UTF-8 text when it loads the config, naming the file and leaving earlier results in place.
+  - A second `run_chain.py run` on an output folder that another run is still using now refuses to start (exit 2) instead of moving the live run's files and spending twice.
+  - A reader's pick that gives its line as a range or with extra numbers, such as `12-14`, is now checked at the first number instead of at all the digits joined together.
+  - A bridge error on one pick no longer aborts the run when the bridge is imported in-process; that pick is treated as not confirmed, as it already was with one process a pick.
+  - run_chain.py now drops an edit block that has no `=== END` of its own, with a reason, instead of merging the next block into its replacement text.
+  - Edits whose text a model wrapped in code fences no longer write those fences into the file, and blank lines are kept when copied line-number prefixes are removed.
+  - File text quoted inside a writer's edit block is no longer taken for a note or a verdict, and each verdict is counted once, by its own REAL or NOT field.
+  - Resuming run_chain.py from a later stage now still exits 6 and reports the failed agents when a reader, writer or reviewer from a reused stage had failed.
+  - Running `apply` again now leaves edits it already made alone and reports them as already applied, keeps earlier reports in APPLY.md, preserves the line endings of untouched lines, and replaces each file atomically.
+  - run_chain.py no longer crashes at startup when Python runs with -OO or PYTHONOPTIMIZE=2, which strip the docstring its help text is built from.
+  - run_oneshot.py now records a warning that says why when an answer is rejected because it holds an integer too long for Python to convert.
+  - With --contract, a cited file now has to match a whole path in the packet to avoid the "does not name" warning, and a blank rationale is an error even when the edit cites a file outside the packet.
+  - One-shot answers containing the characters U+0085, U+2028 or U+2029 are no longer lost, and their cost is recorded.
+  - Rerunning run_oneshot.py on a packets folder no longer sends earlier answers from its output folder as paid packets, and an invalid --glob now gives a usage error instead of a traceback.
+  - run_oneshot.py now refuses a packet saved as UTF-16 (as Windows PowerShell 5.1 redirection writes it) before anything is spent, instead of sending garbled text to the agent.
+  - run_oneshot.py now clears a packet's earlier answer and recovered files before handling it, and a failed write of either file gives a failed row that keeps the real cost and token counts.
+  - A one-shot agent that ends normally without any answer text is now reported as "empty answer" instead of "success" or blank space.
+  - run_oneshot.py now records a reply written by the CLI itself (model `<synthetic>`), such as an API error message, as a failed row instead of counting it as an answer.
+  - With --packets-dir and a recursive --glob, run_oneshot.py no longer sends answers, recovered objects or logs from earlier runs as new packets, even when a new packet changes the default output folder.
+  - An unexpected error in one packet, or a failed write to results.jsonl, no longer cancels the rest of a run_oneshot batch: that packet is counted as failed, the other packets still run, and the summary is printed.
+  - Tool workers now keep the user's PreToolUse guard hooks when settings.json starts with a UTF-8 BOM, and a warning is printed when that file exists but its hooks cannot be read.
+  - Grouping folders by skill set now hashes large .claude trees in blocks and side by side, within --jobs and at most 4 at a time, and still stops promptly on Ctrl+C.
+  - Running again in the same folder with a different --skill now switches the named skill back on if an earlier run had switched it off in .claude/settings.json.
+  - A very large whole number for per_key in the --control file no longer crashes a running wave, and whole numbers in control change messages are now always shown in full.
+  - A tool worker that times out now always gets its timed_out row, even when its last text holds a broken emoji or its folder is gone, instead of stopping the whole wave.
+  - run_tool_worker.py now rejects different --skill folders that share a name instead of silently mixing their files into one skill.
+  - A skill that cannot be copied into a working folder now stops the launch with a clear "no worker started" message and exit code 5 instead of a traceback.
+  - With skills on and several folders, the load check message now names the one folder it measured and says the others were not checked.
+  - `run_tool_worker.py` now opens the `--out` file before copying skills or making any paid call, and exits with code 4 and a clear message if it cannot be opened.
+  - The tool worker launcher now stops with an error instead of hanging when it cannot record a finished worker's row, for example because the disk is full or stderr is closed.
+  - A worker whose result files cannot be written now gets an error row with its report kept, and half an emoji in a report no longer raises an error, so neither stops the other workers in the wave.
+  - The tool worker scheduler no longer wakes about 200 times a second while workers run with no stagger pending; it now waits up to 0.1 seconds or until a worker starts or finishes.
+  - A check that runs and fails is no longer reported as unable to run just because its output quotes a "can't open file" or "is not recognized" message.
+  - A brief_file that is not UTF-8 text is now rejected with a message that names brief_file instead of a raw codec error.
+  - A check given as a bare command name is now found only through PATH and stored as an absolute path, so a same-named file in the current directory can no longer replace it on Windows.
+  - Workflow receipts now keep a valid reported charge when another field in the same row holds NaN or infinity.
+  - Bare URLs, www. addresses, email addresses, @names and #123 references in model replies no longer become active links in SUMMARY.md.
+  - Workflow runs now check the size of every prompt in a stage before launching any of its batches, so an oversized prompt no longer wastes an earlier paid batch.
+  - A contest candidate whose check times out is now excluded, and the other paid proposals are still checked and reviewed.
+  - The brief command now warns about a missing heading even when an ordinary line or bullet starts with the same word.
+  - A selected proposal that changes nothing is now reported as unchanged with no patch, instead of as a fix that links to files that were never written.
+  - Pressing Ctrl-C during a workflow run now writes result.json and SUMMARY.md with the reported and reserved cost, including the interrupted batch, and exits with code 130.
+
+  </details>
 
 ## 2.5.2
 

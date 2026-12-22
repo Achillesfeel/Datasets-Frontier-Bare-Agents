@@ -48,7 +48,8 @@ def load(path: Path):
 def verify(root: Path, originals: dict[str, bytes]):
     for name, data in originals.items():
         path = root / name
-        require(path.resolve() == path and path.read_bytes() == data, f"file changed: {name}")
+        same = path.resolve() == path and path.is_file() and path.read_bytes() == data
+        require(same, f"file changed: {name}")
 
 
 def snapshot(job):
@@ -127,7 +128,7 @@ def apply_lines(originals, editable, reply):
             "each edit needs exactly file, line and text",
         )
         name, line, text = edit["file"], edit["line"], edit["text"]
-        require(name in editable, "edit outside editable paths")
+        require(isinstance(name, str) and name in editable, "edit outside editable paths")
         require(type(line) is int and (name, line) not in seen, "invalid or duplicate line")
         require(isinstance(text, str) and not re.search(r"[\x00\r]", text), "invalid replacement text")
         seen.add((name, line))
@@ -153,8 +154,9 @@ def patch(originals, candidate):
     for name, raw in originals.items():
         if raw == candidate[name]:
             continue
-        before = raw.decode().splitlines(keepends=True)
-        after = candidate[name].decode().splitlines(keepends=True)
+        # Diff lines end only at LF; str.splitlines also breaks at form feed, lone CR, U+2028 and others.
+        before = re.findall(r"[^\n]*\n|[^\n]+", raw.decode())
+        after = re.findall(r"[^\n]*\n|[^\n]+", candidate[name].decode())
         for line in difflib.unified_diff(before, after, f"a/{name}", f"b/{name}"):
             parts.append(line)
             if not line.endswith("\n"):
@@ -173,6 +175,8 @@ def build(job, name, candidate, witness=None):
     log = src.parent / "check.log"
     # Keep model credentials out of the check's inherited environment.
     keep = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG"}
+    # Toolchains such as go and npm need these to find the user's profile and caches.
+    keep |= {"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "XDG_CACHE_HOME"}
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
     io = {"stdin": subprocess.DEVNULL} if witness is None else {"input": json.dumps(witness).encode()}
     command = job.check if witness is None else job.witness

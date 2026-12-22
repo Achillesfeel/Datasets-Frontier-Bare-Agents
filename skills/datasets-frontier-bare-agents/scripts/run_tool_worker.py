@@ -69,8 +69,11 @@ def guard_hooks(settings_path: Path | None = None) -> list:
     config = os.environ.get("CLAUDE_CONFIG_DIR")
     path = settings_path or (Path(config) if config else Path.home() / ".claude") / "settings.json"
     try:
-        hooks = (json.loads(path.read_text(encoding="utf-8")).get("hooks") or {}).get("PreToolUse") or []
-    except (OSError, ValueError, AttributeError):
+        hooks = (json.loads(path.read_text(encoding="utf-8-sig")).get("hooks") or {}).get("PreToolUse") or []
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, AttributeError) as exc:
+        warn_once(f"user settings {path}: guard hooks not readable ({exc}); no guard hooks from it apply to the workers")
         return []
     return hooks if isinstance(hooks, list) else []
 
@@ -204,15 +207,21 @@ def skills_to_hide(listed: list[str], keep: list[str]) -> list[str]:
     return [s for s in listed if s not in keep]
 
 
-def skill_set_key(folder: Path, keep: list[str]):
+def skill_set_key(folder: Path, keep: list[str], stop: threading.Event | None = None):
     """Folders with equal keys list the same skills: same parent folder and byte for byte the same .claude tree.
 
     Whatever could make two such folders differ gives the folder itself, so it is never grouped: a kept skill that
-    is not on disk, a repository of its own, a link, a setting besides skillOverrides, or a file that cannot be read."""
+    is not on disk, a repository of its own, a link, a setting besides skillOverrides, or a file that cannot be read.
+    Setting stop ends the reading at the next file or block; the key is then of no use."""
     root = folder / ".claude"
     tree = []
 
+    def check_stop() -> None:
+        if stop is not None and stop.is_set():
+            raise ValueError("stopped")
+
     def read(path: Path) -> None:
+        check_stop()
         info = path.lstat()
         # Windows junctions are not symlinks to Python, but they are reparse points.
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
@@ -223,11 +232,19 @@ def skill_set_key(folder: Path, keep: list[str]):
             for child in sorted(path.iterdir()):
                 read(child)
         elif stat.S_ISREG(info.st_mode):
-            data = path.read_bytes()
+            digest = hashlib.sha256()
             # casefold: Windows opens Settings.json as settings.json
-            if name.casefold() in ("settings.json", "settings.local.json") and set(json.loads(data)) - {"skillOverrides"}:
-                raise ValueError("other settings")   # a plugin, for one, can be installed for a single path
-            tree.append((name, hashlib.sha256(data).hexdigest()))
+            if name.casefold() in ("settings.json", "settings.local.json"):
+                data = path.read_bytes()
+                if set(json.loads(data)) - {"skillOverrides"}:
+                    raise ValueError("other settings")   # a plugin, for one, can be installed for a single path
+                digest.update(data)
+            else:
+                with path.open("rb") as f:   # in blocks: a skill's assets can be large
+                    while block := f.read(1 << 20):
+                        check_stop()
+                        digest.update(block)
+            tree.append((name, digest.hexdigest()))
         else:
             raise ValueError("not a plain file")
 
@@ -258,15 +275,19 @@ def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: 
             stop.set()
             raise
 
-    keys = [skill_set_key(folder, keep) for folder in folders]
     first = {}   # key -> the first folder that has it, the one that is read
-    for key, folder in zip(keys, folders):
-        first.setdefault(key, folder)
 
     # POSIX: each discovery leads its own session, so these signals must stop it from here, as in run_all.
     with (bare.exit_on_signals(),
-          concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(first), 4)) as pool):
+          concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(folders), 4)) as pool):
         try:
+            # Large .claude trees are hashed side by side; the same short waits let Ctrl+C through here too.
+            hashing = [pool.submit(skill_set_key, folder, keep, stop) for folder in folders]
+            while concurrent.futures.wait(hashing, timeout=0.1).not_done:
+                pass
+            keys = [f.result() for f in hashing]
+            for key, folder in zip(keys, folders):
+                first.setdefault(key, folder)
             futures = {key: pool.submit(check, folder) for key, folder in first.items()}
             while concurrent.futures.wait(futures.values(), timeout=0.1).not_done:   # short waits, so Ctrl+C gets through
                 pass
@@ -279,6 +300,19 @@ def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: 
         print(f"run_tool_worker: skill list read in {len(first)} of {len(folders)} folders; each other folder has "
               "the same .claude content as one of them", file=sys.stderr)
     return [lists[key] for key in keys]
+
+
+def unhide_skills(folder: Path, keep: list[str]) -> None:
+    """Clear the "off" an earlier run left on a kept skill, keeping every other setting and override."""
+    path = folder / ".claude" / "settings.json"
+    if not path.exists():
+        return
+    data = json.loads(path.read_text(encoding="utf-8"))
+    overrides = data.get("skillOverrides") if isinstance(data, dict) else None
+    if not isinstance(overrides, dict) or not any(overrides.get(k) == "off" for k in keep):
+        return
+    data["skillOverrides"] = {n: v for n, v in overrides.items() if n not in keep or v != "off"}
+    path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
 
 
 def hide_skills(folder: Path, names: list[str]) -> None:
@@ -317,7 +351,8 @@ CONTROL_RULES = {   # key: (test of a good value, what a good value is)
 
 
 def _shown(v) -> str:
-    return json.dumps(v) if isinstance(v, bool) or v is None else f"{v:g}"
+    # An int (or bool) is never formatted as a float: a huge per_key would overflow.
+    return json.dumps(v) if isinstance(v, int) or v is None else f"{v:g}"
 
 
 def read_control(path: Path, live: dict, has_keys: bool) -> None:
@@ -529,10 +564,14 @@ def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: 
     partial = outer.get("partial_text") or outer.get("result") or None
     saved = {"is_error": True, "subtype": "timed_out", "timed_out": True, "result": None, "partial_text": partial,
              "session_id": session}
-    (folder / "result.json").write_text(json.dumps(saved | info, ensure_ascii=False), encoding="utf-8")
-    (folder / "stderr.txt").write_text(stderr, encoding="utf-8")
+    error = f"timed out after {timeout}s"
+    try:   # the text may hold half an emoji (a lone surrogate), and the worker may have removed its own folder
+        (folder / "result.json").write_text(json.dumps(saved | info, ensure_ascii=False), encoding="utf-8", errors="replace")
+        (folder / "stderr.txt").write_text(stderr, encoding="utf-8")
+    except OSError as write_error:
+        error += f"; could not write its result files: {write_error}"
     row.update(info, partial_text=partial, session_id=session, stop="timed_out",
-               limit_hit=bare.limit_hit(stderr, stdout), error=f"timed out after {timeout}s")
+               limit_hit=bare.limit_hit(stderr, stdout), error=error)
     return row
 
 
@@ -548,8 +587,12 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
         return timed_out(row, folder, exc, timeout)
     outer, info = worker_result(proc.stdout, folder)
     refusal = info.pop("refusal_error", None)
-    (folder / "result.json").write_text(json.dumps(outer | info, ensure_ascii=False), encoding="utf-8")
-    (folder / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
+    unwritten = None
+    try:   # as in timed_out: a lone surrogate or a removed folder must not stop the other workers
+        (folder / "result.json").write_text(json.dumps(outer | info, ensure_ascii=False), encoding="utf-8", errors="replace")
+        (folder / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
+    except OSError as write_error:
+        unwritten = f"could not write its result files: {write_error}"
     row.update(info, turns=outer.get("num_turns"), report=outer.get("result"),
                stop=outer.get("stop_reason") or outer.get("subtype"))
     # Where the report's one JSON object is (whole, fence, embedded or None). Informs only: ok is not changed.
@@ -571,6 +614,9 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
         row["error"] = "missing worker report"
     else:
         row["ok"] = True
+    if unwritten:
+        row["ok"] = False
+        row["error"] = f"{row['error']}; {unwritten}" if row["error"] else unwritten
     return row
 
 
@@ -630,6 +676,9 @@ def main() -> int:
         ap.error("--budget-usd must be above 0")
     if not 0 <= a.pulse_seconds <= MAX_PULSE:
         ap.error(f"--pulse-seconds must be 0 or more and at most {MAX_PULSE}")
+    sources = {s.resolve() for s in a.skill}
+    if len({os.path.normcase(s.name) for s in sources}) != len(sources):   # they would be copied into one folder
+        ap.error("different --skill folders cannot share a name")
     named = list(dict.fromkeys(s.resolve().name for s in a.skill))
     keep = named   # --skill: only the skills given are kept
     a.max_overhead_tokens = MAX_OVERHEAD_SKILLS if a.skills == "on" else MAX_OVERHEAD
@@ -691,13 +740,34 @@ def main() -> int:
 
 
 def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: str) -> int:
-    for folder in folders:
-        for s in a.skill:
-            shutil.copytree(s, folder / ".claude" / "skills" / s.resolve().name, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
+    """Open --out before anything is copied or spent, and hold that one handle until the wave ends."""
+    try:
+        target = getattr(a, "out", None)            # a caller that builds its own arguments may leave --out unset
+        out = target.open("a", encoding="utf-8", errors="replace") if target else None   # a row may hold a lone surrogate
+    except OSError as exc:
+        print(f"run_tool_worker: no worker started: cannot open the --out file: {exc}", file=sys.stderr)
+        return 4
+    try:
+        return run_wave(a, cmd, folders, keep, template, out)
+    finally:
+        if out:
+            out.close()   # does nothing when the wave already closed it
+
+
+def run_wave(a, cmd: list[str], folders: list[Path], keep: list[str], template: str, out) -> int:
+    try:
+        for folder in folders:
+            for s in a.skill:
+                shutil.copytree(s, folder / ".claude" / "skills" / s.resolve().name, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
+    except OSError as e:   # shutil.Error is one too
+        print(f"run_tool_worker: no worker started: cannot copy a skill: {e}", file=sys.stderr)
+        return 5
     if keep:
         try:
-            hidden = discover_hidden(cmd, folders, keep, a.jobs)   # every folder passes before any is written
+            for folder in folders:   # before discovery, which may not list a skill that is still off
+                unhide_skills(folder, keep)
+            hidden = discover_hidden(cmd, folders, keep, a.jobs)   # every folder passes before any skill is hidden
             for folder, names in zip(folders, hidden):
                 hide_skills(folder, names)
         except (OSError, RuntimeError, ValueError) as e:
@@ -719,15 +789,17 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
         print(f"run_tool_worker: no worker started: a worker would load {p['input_tokens']} tokens before its task, "
               f"over the {a.max_overhead_tokens} limit; something besides the bare setup is reaching it", file=sys.stderr)
         return 12
+    # Skills on: each folder loads its own .claude content and CLAUDE.md, so one probe cannot speak for the others.
+    scope = (f"; measured only in {folders[0]}, the other {len(folders) - 1} folder(s) were not checked"
+             if getattr(a, "skills", "off") == "on" and len(folders) > 1 else "")
     print(f"run_tool_worker: load check passed: {p['input_tokens']} tokens before the task "
-          f"(limit {a.max_overhead_tokens})", file=sys.stderr)
+          f"(limit {a.max_overhead_tokens}){scope}", file=sys.stderr)
 
     lock = threading.Lock()
     state = {"cost": float(p.get("cost_usd") or 0), "unknown": int(p.get("cost_usd") is None), "stop": False}
     rows: list[dict] = []
     running: dict[Path, float] = {}   # folder -> when its worker started
     over = threading.Event()
-    out = a.out.open("a", encoding="utf-8") if a.out else None
 
     def pulse():
         while not over.wait(a.pulse_seconds):
@@ -763,18 +835,21 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
             r["key"] = keys[folder]
         with lock:
             running.pop(folder, None)
-            state["cost"] += float(r.get("cost_usd") or 0)
-            state["unknown"] += int(r.get("cost_usd") is None)
-            cost = f"${r['cost_usd']:.6f}" if r.get("cost_usd") is not None else "cost unknown"
-            if r.get("limit_hit"):
-                state["stop"] = True
-            rows.append(r)
-            done = f"done, {r['refused']} tool call(s) refused" if r.get("refused") else "done"
-            print(f"run_tool_worker: {folder.name}: {done if r['ok'] else 'ERROR ' + str(r['error'])}"
-                  f" ({r.get('turns')} turns, {cost})", file=sys.stderr)
-            if out and not out.closed:   # closed only if the launcher gave up waiting for this worker on its way out
-                out.write(json.dumps(r, ensure_ascii=False) + "\n")
-                out.flush()
+            try:
+                state["cost"] += float(r.get("cost_usd") or 0)
+                state["unknown"] += int(r.get("cost_usd") is None)
+                cost = f"${r['cost_usd']:.6f}" if r.get("cost_usd") is not None else "cost unknown"
+                if r.get("limit_hit"):
+                    state["stop"] = True
+                rows.append(r)
+                done = f"done, {r['refused']} tool call(s) refused" if r.get("refused") else "done"
+                print(f"run_tool_worker: {folder.name}: {done if r['ok'] else 'ERROR ' + str(r['error'])}"
+                      f" ({r.get('turns')} turns, {cost})", file=sys.stderr)
+                if out and not out.closed:   # closed only if the launcher gave up waiting for this worker on its way out
+                    out.write(json.dumps(r, ensure_ascii=False) + "\n")
+                    out.flush()
+            except BaseException as exc:   # a full disk or a closed stderr: raised again in the main thread
+                state.setdefault("crash", exc)
             # The slot frees only now, so a limit this worker hit stops the next start, and the row is counted.
             busy.discard(folder)
             changed.notify_all()
@@ -809,7 +884,7 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
             try:
                 # The scheduler runs here, in the main thread, and never blocks for long, so Ctrl+C reaches it at once.
                 with lock:
-                    while waiting or busy:
+                    while waiting or busy or "crash" in state:   # the last worker's crash must be raised too
                         if "crash" in state:
                             raise state["crash"]
                         if state["stop"]:
@@ -825,7 +900,8 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
                             t.start()
                             continue
                         stagger_left = live["stagger"] - (time.monotonic() - last_start[0])
-                        changed.wait(min(0.1, max(0.005, stagger_left)))
+                        # Only a stagger still counting down needs a shorter wait; starts and finishes notify.
+                        changed.wait(min(0.1, max(0.005, stagger_left)) if stagger_left > 0 else 0.1)
             except BaseException:   # interrupted, or exiting on an error: stop every running worker's whole tree
                 kill_all_trees()
                 raise

@@ -286,9 +286,11 @@ def test_reported_models_and_unknown_probe_cost(tmp_path, monkeypatch):
         "message": {"model": "claude-example-1", "content": [{"type": "text", "text": "ok"}]},
     }
 
+    counted = dict(RESULT, usage={"input_tokens": 100})      # a load check with no token count is an error now
+
     def process(cmd, **kwargs):
         assert cmd[0] == "fixture/claude.cmd"
-        return subprocess.CompletedProcess(cmd, 0, events(answer, RESULT), "")
+        return subprocess.CompletedProcess(cmd, 0, events(answer, counted), "")
 
     monkeypatch.setattr(reader.bare, "run_tree", process)
     assert reader.main(reader_args(tmp_path)) == 0

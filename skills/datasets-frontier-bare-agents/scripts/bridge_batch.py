@@ -132,10 +132,12 @@ def by_process(bridge, index, do, p):
     r = subprocess.run([sys.executable, "-I", "-B", str(bridge), str(index), do, *args], capture_output=True,
                        timeout=600, stdin=subprocess.DEVNULL, check=False)
     text = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    # Usage errors and tracebacks go to standard error and end with the reason; one line cannot forge a part.
+    why = text.strip()[:300] or " ".join(r.stderr.decode("utf-8", "replace").split())[-300:]
     if r.returncode == 3:
-        raise NotLive(text.strip())
+        raise NotLive(why)
     if r.returncode != 0:
-        raise Refused(f"the bridge exited {r.returncode}: {text.strip()[:300]}")
+        raise Refused(f"the bridge exited {r.returncode}: {why}")
     return text
 
 
@@ -143,8 +145,8 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(prog="bridge_batch.py", description=__doc__.split("\nREQUESTS.json")[0],
-                                 epilog="REQUESTS.json" + __doc__.split("\nREQUESTS.json")[1],
+    about, mark, rest = (__doc__ or "").partition("\nREQUESTS.json")  # python -OO strips the docstring
+    ap = argparse.ArgumentParser(prog="bridge_batch.py", description=about, epilog=mark.lstrip("\n") + rest,
                                  formatter_class=argparse.RawDescriptionHelpFormatter, usage=argparse.SUPPRESS)
     ap.add_argument("--bridge", required=True, help="the path to prefetch's bridge.py")
     ap.add_argument("index", help="the live index folder")

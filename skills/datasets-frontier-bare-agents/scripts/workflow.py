@@ -227,10 +227,16 @@ OVERRULED = "unchanged, but the check {} on the untouched files"
 ANGLES = ("Prefer the smallest local correction.", "Consider edge cases and regressions first.")
 
 
-CANNOT_RUN = re.compile(rb"can't open file|is not recognized as an internal or external command", re.I)
+PYTHON = rb"(?:python|pypy)[\d.]*\w{0,2}(?:-dbg|-[a-z]*\d+)?(?:\.exe)?"
+# The program's own message, after any wrapper prefix. A double quote before it means a check only quoted it.
+CANNOT_RUN = re.compile(
+    rb"^[^\"\n]*" + PYTHON + rb": can't open file ([^\n]*)"
+    rb"|^[^\"\n]*'\"?[^\"\n]*\"?' is not recognized as an internal or external command",
+    re.I | re.M,
+)
 
 
-def cannot_run(code, log):
+def cannot_run(code, log, check=()):
     """True when the check itself never started: a shell's not-found or not-executable exit, or an interpreter
     that could not open the check script. A check that ran and failed is a normal failing baseline."""
     if code in (126, 127, 9009):
@@ -241,7 +247,14 @@ def cannot_run(code, log):
             tail = f.read()
     except OSError:
         return False
-    return bool(code) and bool(CANNOT_RUN.search(tail))
+    if not code:
+        return False
+    script = next((arg for arg in check[1:] if not arg.startswith("-")), "")
+    if script.lower().endswith(".py") and re.fullmatch(PYTHON, os.fsencode(Path(check[0]).name), re.I):
+        # Python was launched directly, so a message about anything but its script came from a check that ran.
+        name = Path(script).name  # The log's encoding is unknown, so a non-ASCII name is not compared.
+        return any(m[1] and (not name.isascii() or name.encode() in m[1]) for m in CANNOT_RUN.finditer(tail))
+    return bool(CANNOT_RUN.search(tail))
 
 
 def unfence(text):
@@ -314,7 +327,10 @@ def confirmed_brief(base, name):
     with path.open("rb") as f:
         raw = f.read(BRIEF_BYTES + 1)
     require(len(raw) <= BRIEF_BYTES, f"brief_file is over {BRIEF_BYTES:,} bytes")
-    text = raw.decode("utf-8-sig").replace("\r\n", "\n").strip()
+    try:
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n").strip()
+    except UnicodeDecodeError:
+        text = ""  # Not UTF-8, so the next line rejects it by name.
     require(string(text), "brief_file is empty or not text")
     return text
 
@@ -330,6 +346,22 @@ def checked_directory(base, name):
     return path
 
 
+def on_path(exe):
+    """Find a bare name through PATH only. On Windows shutil.which would try the current directory first."""
+    windows, endings = os.name == "nt", [""]
+    if windows:
+        known = [e for e in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if e]
+        if not exe.lower().endswith(tuple(e.lower() for e in known)):
+            endings = known
+    # os.defpath starts with the current directory on Windows, so it is no fallback there.
+    for directory in os.environ.get("PATH", "" if windows else os.defpath).split(os.pathsep):
+        for ending in endings if directory else []:  # An empty entry would mean the current directory.
+            found = shutil.which(os.path.join(directory, exe + ending))
+            if found:
+                return os.path.abspath(found)
+    return None
+
+
 def command(base, argv):
     require(
         isinstance(argv, list) and argv and all(string(s) for s in argv), "checks must be trusted argv lists"
@@ -337,7 +369,9 @@ def command(base, argv):
     exe = argv[0]
     if "/" in exe or "\\" in exe:
         exe = str((base / exe).resolve())
-    binary = shutil.which(exe)
+        binary = shutil.which(exe)
+    else:
+        binary = on_path(exe)
     require(binary, f"check executable not found: {exe}")
     return [binary, *argv[1:]]
 
@@ -669,7 +703,6 @@ def receipts(path):
         billed = {}
         try:
             row = json.loads(line, object_pairs_hook=unique)
-            json.dumps(row, allow_nan=False)  # Reject NaN and infinities at any depth.
             if not isinstance(row, dict):
                 raise ValueError
             cost = row.get("cost_usd")
@@ -677,6 +710,7 @@ def receipts(path):
                 raise ValueError
             if cost is not None:
                 billed = {"packet": row.get("packet"), "cost_usd": cost}
+            json.dumps(row, allow_nan=False)  # Reject NaN and infinities at any depth.
             for field in ("input_tokens", "output_tokens"):
                 if row.get(field) is not None and (type(row[field]) is not int or row[field] < 0):
                     raise ValueError
@@ -688,7 +722,9 @@ def receipts(path):
 
 def summary_text(value):
     """Keep generated replies on a single line without active Markdown links."""
-    return re.sub(r"([\\|*_\x60\[\]<>])", r"\\\1", " ".join(str(value).split()))
+    text = re.sub(r"([\\|*_\x60\[\]<>])", r"\\\1", " ".join(str(value).split()))
+    # Viewers also link bare URLs, emails, @names and #123, where a backslash is not enough. Break them invisibly.
+    return re.sub(r"(?i)(/(?=/)|www(?=\.)|@|#(?=\w)|&(?=\w+;))", "\\1\u200b", text)
 
 
 def role_of(wave):
@@ -972,10 +1008,16 @@ class Run:
         role = role_of(wave)
         opts = {name: self.job.waves[wave][name] for name in payloads}
         answers = {}
+        steps = prompt(self.job, role)
+        contents = {}
+        for name in opts:  # Size-check the whole wave before paying for any batch.
+            contents[name] = packet_text(opts[name]["instruction"], canonical(payloads[name]), self.body)
+            require(
+                len(build_prompt(steps, contents[name]).encode()) <= CANNOT_FIT_BYTES, f"{wave} prompt too large"
+            )
         for batch, ((model, effort, usd), names) in enumerate(groups(opts).items(), 1):
             verify(self.job.root, self.originals)
             ceiling = PROBE + money(usd) * len(names)
-            steps = prompt(self.job, role)
             record = None
             if self.prior:
                 mine = {name: opts[name] for name in names}
@@ -988,11 +1030,7 @@ class Run:
             d = self.out / wave / str(batch)
             put(d / "steps.md", steps)
             for name in names:
-                content = packet_text(opts[name]["instruction"], canonical(payloads[name]), self.body)
-                require(
-                    len(build_prompt(steps, content).encode()) <= CANNOT_FIT_BYTES, f"{wave} prompt too large"
-                )
-                put(d / "packets" / f"{name}.md", content)
+                put(d / "packets" / f"{name}.md", contents[name])
             event = dict(stage=wave, batch=batch, model=model, names=names)
             self.stages.append(event)
             if record:
@@ -1020,16 +1058,24 @@ class Run:
                     "--cap-usd",
                     str(ceiling),
                 ]
-                with (d / "launch.log").open("wb") as log:
-                    proc = subprocess.run(
-                        cmd,
-                        cwd=d,
-                        shell=False,
-                        stdin=subprocess.DEVNULL,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        check=False,
-                    )
+                try:
+                    with (d / "launch.log").open("wb") as log:
+                        proc = subprocess.run(
+                            cmd,
+                            cwd=d,
+                            shell=False,
+                            stdin=subprocess.DEVNULL,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            check=False,
+                        )
+                except KeyboardInterrupt:
+                    # The batch may have spent already. Record its receipts and reserve the rest.
+                    try:
+                        self.account(wave, batch, names, model, money(usd), 130)
+                    except Stop:
+                        pass
+                    raise
                 event["exit"] = proc.returncode
                 self.account(wave, batch, names, model, money(usd), proc.returncode)
             event["fenced_replies"] = []
@@ -1089,7 +1135,7 @@ class Run:
             candidate["eligible"] = evidence(reply, self.copies[name], candidate["challenge"])
 
     def evaluate(self, replies, retry=False):
-        passing = {}
+        passing, timeout = {}, None
         for name, reply in replies.items():
             candidate = self.candidates[name] = {"proposal": reply, "eligible": False}
             files = apply_lines(self.originals, self.job.editable, reply)
@@ -1099,7 +1145,12 @@ class Run:
             self.patches[name] = patch(self.originals, files)
             event = {"stage": "build", "name": name}
             self.stages.append(event)
-            feedback = build(self.job, name, files)
+            try:
+                feedback = build(self.job, name, files)
+            except subprocess.TimeoutExpired as exc:
+                candidate["failure"] = f"check timed out after {self.job.timeout}s"
+                timeout = exc
+                continue
             event["exit"] = feedback["check_exit"]
             candidate["build"] = feedback
             if not feedback["check_exit"]:
@@ -1107,6 +1158,9 @@ class Run:
                     candidate["eligible"] = True
                 else:
                     passing[name] = self.passed(name)
+        # With no finished check there is nothing to review or repair, so the timeout still stops the run.
+        if timeout and not any("build" in self.candidates[name] for name in replies):
+            raise timeout
         self.review(passing, retry)
 
     def passed(self, name):
@@ -1138,7 +1192,7 @@ class Run:
         code = event["exit"] = feedback["check_exit"]
         if self.job.ladder:
             self.baseline = code
-        if cannot_run(code, self.out / "builds" / name / "check.log"):
+        if cannot_run(code, self.out / "builds" / name / "check.log", self.job.check):
             raise Stop(f"the check cannot run on the untouched files (exit {code}); fix the check before paying for a writer")
         return feedback
 
@@ -1253,7 +1307,9 @@ class Run:
         words = len(text.split())
         if words > BRIEF_WORDS:
             self.warnings.append(f"{words} words, over the {BRIEF_WORDS} asked for")
-        missing = [h for h in HEADINGS if not re.search(rf"^\W*{h}\b", text, re.I | re.M)]
+        # A heading has a #, is an emphasised label such as **Goal**: or stands alone. Other lines may just start with the word.
+        shape = r"^[^\w\n]*(?:#[^\w\n]*{0}\b|\*{0}\**(?:[:.?]| \(| [-\u2013\u2014] )|{0}[^\w\n]*$)"
+        missing = [h for h in HEADINGS if not re.search(shape.format(h), text, re.I | re.M)]
         if missing:
             self.warnings.append("missing headings: " + ", ".join(missing))
         put(self.out / DRAFTS["brief"], text + "\n")
@@ -1346,7 +1402,8 @@ class Run:
         return rows
 
     def finish(self, code, reason, chosen=None, verdict=None):
-        verdict = verdict or (self.candidates[chosen]["proposal"]["status"] if chosen else "stopped")
+        # execute() writes selected.patch only for a real difference, whatever status the model claimed.
+        verdict = verdict or ("stopped" if not chosen else "fix" if self.patches[chosen] else "unchanged")
         unknown = sum(call["cost_usd"] is None for call in self.calls)
         inputs = sum(c["input_tokens"] or 0 for c in self.calls)
         outputs = sum(c["output_tokens"] or 0 for c in self.calls)
@@ -1565,6 +1622,8 @@ def main(argv=None):
                 chosen = runner.execute()
         except Stop as exc:
             return runner.finish(exc.code, str(exc))
+        except KeyboardInterrupt:
+            return runner.finish(130, "interrupted by the user")
         except subprocess.TimeoutExpired:
             return runner.finish(4, f"trusted check exceeded {job.timeout}s")
         except OSError as exc:

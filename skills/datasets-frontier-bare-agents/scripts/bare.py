@@ -21,7 +21,9 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_JOBS = 16   # one laptop did best at 15 to 16 slim agents at once, and worse at 20
 ONESHOT_PROBE_USD = 0.05
 CONFIRM_ABOVE = 10
-LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|429|overloaded|limit reached|quota|hit your \S+ limit", re.I)
+# 429 counts only as a number of its own, not inside a token count, a process id or a request id.
+LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|(?<![a-z0-9])(?<!\d[.,])429(?![a-z0-9]|[.,]\d)|overloaded|"
+                           r"limit reached|quota|hit your \S+ limit", re.I)
 
 # Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
 # ANTHROPIC_* settings. --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
@@ -56,17 +58,25 @@ def check_model(name: str) -> str:
 
 
 def load_tokens(outer: dict) -> int:
-    """Every input token a reply counts, cached ones included: Claude Code reports most of a start load as cache."""
-    usage = outer.get("usage") or {}
-    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    """Every input token a reply counts, cached ones included: Claude Code reports most of a start load as cache.
+    0 when usage is missing or any of its counts cannot be read."""
+    usage = outer.get("usage")
+    if not isinstance(usage, dict):
+        return 0
+    try:
+        return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    except (TypeError, ValueError, OverflowError):   # part of a count would pass for a smaller load
+        return 0
 
 
 def error_text(stdout: str) -> str:
     """The text the CLI's own error channels put in json or stream-json output: an error result's text, and the
     error fields of an assistant API-error event (with that event's message). Never a successful answer, never raw
     stream bytes such as ids or token counts, and never a system retry notice: a run that retried a 429 and
-    recovered did not hit a limit."""
+    recovered did not hit a limit. An object of type "error" counts only when it is the whole output, because then
+    no retry came after it."""
     parts = []
+    kinds = (None, "result", "assistant")
     lines = (stdout or "").splitlines()
     try:
         whole = json.loads(stdout or "")
@@ -74,12 +84,13 @@ def error_text(stdout: str) -> str:
         whole = None
     if isinstance(whole, dict):                 # one object, possibly printed over several lines
         lines = [json.dumps(whole)]
+        kinds += ("error",)
     for line in lines:
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(event, dict) or event.get("type") not in (None, "result", "assistant"):
+        if not isinstance(event, dict) or event.get("type") not in kinds:
             continue
         if event.get("type") in (None, "result") and event.get("is_error") and isinstance(event.get("result"), str):
             parts.append(event["result"])
@@ -263,17 +274,47 @@ class WorkerTree:
             pass
 
 
+class _SignalExit(SystemExit):
+    """The exit a stop signal asks for, told apart from a launcher's own sys.exit."""
+
+
 def _exit_on_signal(signum, frame):
-    raise SystemExit(128 + signum)
+    raise _SignalExit(128 + signum)
 
 
 def kill_all_trees() -> None:
-    """Stop every live worker tree (the launcher was interrupted or is exiting)."""
-    STOPPING.set()
-    with _LIVE_LOCK:
-        trees = list(LIVE_TREES)
-    for tree in trees:
-        tree.kill()
+    """Stop every live worker tree (the launcher was interrupted or is exiting).
+
+    A helper thread does it: a repeated signal or Ctrl+C raises only in the main thread, so it cannot leave trees
+    running. What it raised is raised again once the trees are stopped."""
+    done = threading.Event()
+    failed: list[Exception] = []
+    late: BaseException | None = None
+
+    def stop() -> None:
+        try:
+            STOPPING.set()
+            with _LIVE_LOCK:
+                trees = list(LIVE_TREES)
+            for tree in trees:
+                tree.kill()
+        except Exception as exc:   # raised again below, by the caller's own thread
+            failed.append(exc)
+        finally:
+            done.set()
+
+    while not done.is_set():   # an interrupted start may not have started anything; stopping a tree twice is harmless
+        try:
+            threading.Thread(target=stop).start()
+            done.wait()
+        except RuntimeError:   # no new thread can start, for example while Python shuts down
+            stop()
+        except BaseException as exc:
+            late = exc
+    if late is not None:
+        raise late
+    if failed:
+        raise failed[0]
 
 
 def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
@@ -325,6 +366,9 @@ def exit_on_signals():
             old[sig] = signal.signal(sig, _exit_on_signal)
     try:
         yield
+    except (_SignalExit, KeyboardInterrupt):
+        kill_all_trees()   # before the old handlers return: with those a repeat could end the launcher at once
+        raise
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
@@ -348,6 +392,8 @@ def probe(cmd: list[str], *, env: dict, timeout: float, cwd: Path | None = None,
             proc = run_tree(cmd, input=stdin, timeout=timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired as exc:
         return {"error": f"probe worker failed: {exc}", "limit_hit": limit_hit(exc.stderr, exc.output)}
+    except OSError as exc:   # the worker could not be started: no such command, or no such cwd
+        return {"error": f"probe worker failed: {exc}", "limit_hit": False}
     outer = read(proc.stdout or "")
     if outer is None:
         detail = ((proc.stderr or "").strip() or (proc.stdout or "").strip())[:300]
@@ -357,4 +403,9 @@ def probe(cmd: list[str], *, env: dict, timeout: float, cwd: Path | None = None,
         detail = str(outer.get("result") or outer.get("subtype"))[:300]
         return {"error": f"probe worker ended with an error: {detail}", "limit_hit": limit_hit(proc.stderr, proc.stdout),
                 "cost_usd": outer.get("total_cost_usd")}
-    return {"input_tokens": load_tokens(outer), "cost_usd": outer.get("total_cost_usd")}
+    tokens = load_tokens(outer)
+    if outer.get("type") not in (None, "result") or tokens <= 0:   # every real reply counts input tokens
+        detail = ((proc.stderr or "").strip() or (proc.stdout or "").strip())[:300]
+        return {"error": f"probe worker gave no result with a token count (exit {proc.returncode}): {detail}",
+                "limit_hit": limit_hit(proc.stderr, proc.stdout), "cost_usd": outer.get("total_cost_usd")}
+    return {"input_tokens": tokens, "cost_usd": outer.get("total_cost_usd")}
