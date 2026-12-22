@@ -81,4 +81,4 @@ Already using the earlier marketplace? Switch from the earlier `bare-agents` plu
 
 Run `python -m pytest -q skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. Check the skip summary for platform and model requirements.
 
-**2.5.1** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
+**2.5.2** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)

@@ -34,6 +34,7 @@ from flow_io import (  # noqa: E402
     put,
     require,
     snapshot,
+    unique,
     verify,
 )
 from run_oneshot import CANNOT_FIT_BYTES, build_prompt  # noqa: E402
@@ -348,18 +349,22 @@ def receipts(path):
     for line in path.read_bytes().splitlines():
         if not line.strip():
             continue
+        billed = {}
         try:
-            row = json.loads(line)
+            row = json.loads(line, object_pairs_hook=unique)
+            json.dumps(row, allow_nan=False)  # Reject NaN and infinities at any depth.
             if not isinstance(row, dict):
                 raise ValueError
             cost = row.get("cost_usd")
             if cost is not None and (type(cost) not in (float, int) or not math.isfinite(cost) or cost < 0):
                 raise ValueError
+            if cost is not None:
+                billed = {"packet": row.get("packet"), "cost_usd": cost}
             for field in ("input_tokens", "output_tokens"):
                 if row.get(field) is not None and (type(row[field]) is not int or row[field] < 0):
                     raise ValueError
         except (ValueError, OverflowError, RecursionError):
-            row = {}
+            row = billed  # Never ok, but a valid charge survives other bad fields.
         rows.append(row)
     return rows
 
@@ -382,12 +387,25 @@ class Run:
         folder = self.out / wave / str(batch) / "answers"
         probes = receipts(folder / "probes.jsonl")
         rows = receipts(folder / "results.jsonl")
-        by_name = {Path(str(r.get("packet", ""))).stem: r for r in rows}
-        pending = [("probe", probes[0] if probes else {}, PROBE)]
-        if not (probes and probes[0].get("ok") is False and not rows):
-            pending += [(name, by_name.get(name, {}), budget) for name in names]
+        by_name, extra = {name: [] for name in names}, []
+        for row in rows:
+            by_name.get(Path(str(row.get("packet", ""))).stem, extra).append(row)
+        pending = [("probe", row, PROBE) for row in probes or [{}]]
+        if not (len(probes) == 1 and probes[0].get("ok") is False and not rows):
+            pending += [(name, row, budget) for name in names for row in by_name[name] or [{}]]
+        # An unpriced stray row may belong to a missing worker, which is already reserved.
+        absent = sum(not found for found in by_name.values())
+        priced = [r for r in extra if r.get("cost_usd") is not None]
+        unpriced = [r for r in extra if r.get("cost_usd") is None]
+        pending += [("unattributed", row, budget) for row in priced + unpriced[absent:]]
+        seen = []
         for name, row, limit in pending:
             cost = row.get("cost_usd")
+            if cost is not None and (name, row) in seen:
+                # An exact copy may be one charge logged twice. Reserve it, do not report it again.
+                limit, cost = Decimal(str(cost)), None
+                row = row | {"input_tokens": None, "output_tokens": None}
+            seen.append((name, row))
             if cost is None:
                 self.reserved += limit
             else:
@@ -413,9 +431,9 @@ class Run:
         require(
             len(probes) == 1
             and len(rows) == len(names)
-            and set(by_name) == set(names)
+            and all(by_name.values())
             and all(r.get("ok") is True for r in probes + rows),
-            f"{wave} missing or failed receipt",
+            f"{wave} missing or failed receipt, or unexpected extra rows",
         )
         if self.spent + self.reserved > self.cap:
             raise Stop("reported and reserved spend exceeds cap", 3)

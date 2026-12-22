@@ -11,8 +11,8 @@ def neighbouring_prefetch():
     """Resolve a sibling checkout or the exact matching installed pair."""
     script = Path("skills/datasets-frontier-prefetch/scripts/job_packet.py")
     parent = HERE.parents[3]
-    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.5.1":
-        match = parent.parent / "datasets-frontier-prefetch" / "1.9.1" / script
+    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.5.2":
+        match = parent.parent / "datasets-frontier-prefetch" / "1.9.2" / script
         if match.is_file():
             return match
     for name in ("Datasets-Frontier-Prefetch", "datasets-frontier-prefetch", "prefetch"):

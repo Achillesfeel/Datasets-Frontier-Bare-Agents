@@ -83,6 +83,7 @@ This cap fits up to three packets.
 - Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
 - A cited file missing from the packet raises a warning, not a failure.
 - For `needs_context`, send a fresh agent a packet with only the missing material.
+- Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
 - Never use `--contract` for grouped questions. They return an array, and the launcher exits 2.
 
 ### Read the receipts
@@ -126,7 +127,7 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 
 - `--skills on` loads each folder's `.claude/skills/`. The default is `off`.
 - `--skill FOLDER` copies one skill into every working folder and turns skills on. Repeat it for more.
-- With `--skill`, the launcher starts one discovery process per folder to list its skills. It stops that process at initialisation.
+- With `--skill`, discovery checks each folder separately, up to four at a time within `--jobs`. It stops each discovery process tree at initialisation and validates every list before writing any skill overrides.
 - It then switches off every other listed skill in that working folder's `.claude/settings.json`. Your user settings stay unchanged.
 - Discovery runs before the probe, has a 120-second limit and sits outside the printed ceiling.
 - Working folders cannot sit inside each other when skills are on, or overlap a skill source.

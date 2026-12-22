@@ -105,7 +105,7 @@ python -I -B workflow.py run JOB.json --execute --cap-usd APPROVED_USD
 A run refuses a cap below the plan. The launcher passes a budget to each
 model and the runner checks receipts before another batch. The cap is a
 launch decision. Actual billing depends on the provider. Missing costs
-reserve the corresponding budget. A missing or failed receipt stops the run.
+reserve the corresponding budget. Missing, malformed or unexpected receipts stop the run. Inspect all charges. A repeated identical receipt is counted once with the potential duplicate reserved. A valid receipt with no price reserves its limit.
 
 ## Vary the writers and reviewers
 
