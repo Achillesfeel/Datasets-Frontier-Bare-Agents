@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.3
+
+No script changed, except the version pair the example job maker looks for. The guides now carry figures from 60,851 recorded runs:
+
+- Which model to start with, from runs on the same 12 jobs, and what one correct answer cost.
+- A budget for each packet size. Running out of budget was the main way a one-shot failed.
+- What a tool worker costs as its turns add up.
+- Corrected times for one-shots. The old table said 99 in 100 finish within 65 seconds. Opus takes up to 140 and Fable up to 480.
+
 ## 2.7.2
 
 - **Behaviour change:** a reply whose JSON is cut off or broken in its outer object now gives no answer. An object nested inside it is no longer taken as the answer.

@@ -13,8 +13,8 @@ def neighbouring_prefetch():
     if len(HERE.parents) < 4:
         return HERE / script  # Too shallow for a sibling; main() asks for --prefetch.
     parent = HERE.parents[3]
-    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.7.2":
-        match = parent.parent / "datasets-frontier-prefetch" / "1.11.3" / script
+    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.7.3":
+        match = parent.parent / "datasets-frontier-prefetch" / "1.11.4" / script
         if match.is_file():
             return match
     for name in ("Datasets-Frontier-Prefetch", "datasets-frontier-prefetch", "prefetch"):
