@@ -3,6 +3,7 @@
 Run with: python -m pytest -q test_fable_run_chain.py
 """
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -119,6 +120,7 @@ def test_f028_glob_skips_hidden_files(tmp_path):
         path.write_text("text\n", encoding="utf-8")
     chain = object.__new__(run_chain.Chain)
     chain.src = src
+    chain.out = tmp_path.resolve() / "chain-out"   # files_of leaves the output folder out
 
     # A glob picks up the same files as the folder entry.
     assert chain.files_of(["svc"]) == ["svc/a.md"]
@@ -165,7 +167,8 @@ def test_f030_second_run_on_same_output_is_refused(tmp_path, monkeypatch):
     (tmp_path / "src" / "a.md").write_text("one line of text\n", encoding="utf-8")
     (tmp_path / "RULES.md").write_text("R1 be right\n", encoding="utf-8")
     launcher = tmp_path / "launcher.py"
-    launcher.write_text("", encoding="utf-8")
+    # Only the second run can really start it (the first run's launch is patched): it leaves a mark and does nothing else.
+    launcher.write_text("import pathlib\npathlib.Path(__file__).with_name('agents-started').touch()\n", encoding="utf-8")
     tier = {"model": "stub", "jobs": 1, "budget_usd": 0.1}
     config = tmp_path / "chain.json"
     config.write_text(json.dumps({
@@ -176,20 +179,25 @@ def test_f030_second_run_on_same_output_is_refused(tmp_path, monkeypatch):
     argv = ["run", str(config), "--launcher", str(launcher), "--launcher-overhead-usd", "0"]
     progress = tmp_path / "out" / "progress.json"
     calls, second = [], []
+    real_run = subprocess.run  # the patch below replaces it for every module
 
     def launch(cmd, **kwargs):
         calls.append(cmd)
         if len(calls) == 1:
-            # The first run is inside its w1 launcher: start the same chain again.
+            # The first run is inside its w1 launcher: start the same chain again, as a second terminal would.
+            # A real process, so a guard held only in this one's memory does not pass.
             before = progress.read_bytes()
-            code = run_chain.main(argv)
-            second.append((code, progress.read_bytes() == before))
+            other = real_run([sys.executable, run_chain.__file__, *argv], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+            second.append((other.returncode, progress.read_bytes() == before, "Nothing started" in other.stderr))
         return SimpleNamespace(returncode=1)
 
     monkeypatch.setattr(run_chain.subprocess, "run", launch)
     assert run_chain.main(argv) == 4  # the stub launcher answers nothing
-    assert second == [(2, True)]  # refused, and the live run's progress is untouched
-    assert len(calls) == 1  # the second run started no agents
+    # Refused before any agent started, and the live run's progress is untouched.
+    assert second == [(2, True, True)]
+    assert len(calls) == 1
+    assert not (tmp_path / "agents-started").exists(), "the second run started its agents"
 
     # The folder is free again once the first run has ended, even though it failed.
     assert run_chain.main(argv) == 4
@@ -292,11 +300,8 @@ def test_f036_fences_and_blank_lines_in_after(monkeypatch):
         assert len(good) == 1 and not dropped, dropped
         return good[0]["before"], good[0]["after"]
 
-    # The fences that wrap both bodies come off both.
-    assert parse("```\nold line\n```", "```\nnew line\n```") == ("old line", "new line")
-    # A code block that belongs to the replacement stays, with or without a wrapper round it.
+    # The plain wrapper cases are test_f025's. Here: a wrapper round a code block that belongs to the replacement.
     block = "Run this:\n```bash\nls\n```"
-    assert parse("```\nold line\n```", block) == ("old line", block)
     assert parse("```\nold line\n```", f"```\n{block}\n```") == ("old line", block)
 
     # A bare blank line between numbered lines is kept, in the replacement and in `before`.

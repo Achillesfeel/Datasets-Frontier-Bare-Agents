@@ -74,7 +74,8 @@ def test_x040_a_linked_setup_is_refused_before_anything_is_copied_or_paid(tmp_pa
     monkeypatch.setattr(sys, "argv", argv + ["--skill", str(skill)])
     assert tw.main() == 5
     said = capsys.readouterr().err
-    assert ".claude" in said and "link" in said
+    # tmp_path is named after this test, so it holds "link": match the refusal's own words beside the path instead
+    assert f"{work / '.claude' / inside} is a link" in said
     assert (sorted(str(p) for p in real.rglob("*")), (real / "settings.json").read_text(encoding="utf-8")) == (before, "{}")
     monkeypatch.setattr(tw, "run_all", lambda *a: 0)            # without --skill nothing is written there, so a link is fine
     monkeypatch.setattr(sys, "argv", argv)

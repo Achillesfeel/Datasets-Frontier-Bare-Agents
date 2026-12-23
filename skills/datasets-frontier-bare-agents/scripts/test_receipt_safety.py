@@ -46,19 +46,19 @@ def _claude_folder(folder):
     return folder
 
 
-def _discovered(monkeypatch, dirs):
-    """The folders whose own list was read, with every folder's result checked against its own or its twin's list."""
+def _discovered(monkeypatch, dirs, twins=None):
+    """The folders whose own list was read, with every folder's result checked against its own list, or against
+    the list of the folder `twins` names for it."""
     seen = []
     monkeypatch.setattr(run_tool_worker, "listed_skills", lambda cmd, d: seen.append(d) or ["keep", d.name])
     hidden = run_tool_worker.discover_hidden([], dirs, ["keep"], 1)
-    assert len(hidden) == len(dirs)
-    assert all(names == [d.name] for d, names in zip(dirs, hidden) if d in seen)
+    assert hidden == [[name] for name in twins or [d.name for d in dirs]]
     return seen
 
 
 def test_equal_folders_share_a_list_and_its_failure(monkeypatch, tmp_path):
     dirs = [_claude_folder(tmp_path / n) for n in ("one", "two", "three")]
-    assert _discovered(monkeypatch, dirs) == dirs[:1]
+    assert _discovered(monkeypatch, dirs, ["one", "one", "one"]) == dirs[:1]
     with pytest.raises(ValueError, match="not found"):   # the named skill is on disk but Claude Code does not list it
         monkeypatch.setattr(run_tool_worker, "listed_skills", lambda cmd, d: ["other"])
         run_tool_worker.discover_hidden([], dirs, ["keep"], 1)
@@ -75,7 +75,7 @@ def test_a_folder_that_differs_gets_its_own_list(monkeypatch, tmp_path, path, te
     dirs = [_claude_folder(tmp_path / n) for n in ("one", "two", "three")]
     (dirs[1] / path).parent.mkdir(parents=True, exist_ok=True)
     (dirs[1] / path).write_text(text)
-    assert _discovered(monkeypatch, dirs) == dirs[:2]
+    assert _discovered(monkeypatch, dirs, ["one", "two", "one"]) == dirs[:2]
 
 
 @pytest.mark.parametrize("path, text", [

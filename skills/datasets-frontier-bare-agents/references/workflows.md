@@ -108,9 +108,10 @@ your job file. Write `python3` if `python` is not on PATH.
 
 ## Start from a brief
 
-Always use this when the request is vague. Use it too for a change that matters,
-unless the request is already precise. A precise request needs no brief, and a
-Sonnet or Opus one-shot is often enough.
+Use this when the request leaves open which files, which behaviour or which
+boundary cases change, or when the user says a wrong patch would be costly.
+Otherwise skip the brief: a `quick` job with `model` set to `sonnet` or `opus` is
+often enough.
 
 **An unread brief is worse than no brief.** With nothing corrected, 48 runs
 delivered 30 wrong patches, and each passed its check.
@@ -154,8 +155,10 @@ The guard only sees the marks. In 144 briefs that a chat had rewritten from a
 partial reply (ticks, lettered answers, one line, a paragraph) none were left, and
 61 of those runs delivered a wrong answer. No marks does not mean confirmed.
 
-To go on anyway, set the job key `allow_unconfirmed_brief` to `true`. It must be a
-JSON boolean and defaults to `false`. The plan output and `result.json` then carry
+Set the job key `allow_unconfirmed_brief` to `true` only when the user, told that
+30 of 48 runs on an uncorrected brief delivered a wrong patch that passed its check,
+asks to go on anyway. The later approval of data, model and spend does not cover
+this. The key must be a JSON boolean and defaults to `false`. The plan output and `result.json` then carry
 `unconfirmed_brief_lines`, the number of lines still marked.
 
 ## Draft the check from the brief
@@ -181,10 +184,14 @@ assert, any other error or a module that cannot load prints one line and exits 1
 
 1. With `brief_file` set, `python -I -B workflow.py check JOB.json` plans one call
    for free ([where to run it](#run-the-commands)).
-   After approval, add `--execute --cap-usd APPROVED_USD`. Optional `check_model`
-   replaces `model`. The job needs no `check` yet. `plan` and `run` require one.
-2. Read `CHECK.draft.py` in `output` and compare each assert with the brief before
-   pointing `check` at it. **It is model-written code**, and a build copy is not a
+   After the user explicitly approves the data, model and spend the plan shows, add
+   `--execute --cap-usd APPROVED_USD`. Set `check_model` to `opus` or `sonnet`: left
+   unset it falls back to `model`, and Haiku could not draft a usable check for about
+   half the jobs. The job needs no `check` yet. `plan` and `run` require one.
+2. Read `CHECK.draft.py` in `output` and compare each assert with the brief. If an
+   assert disagrees with the brief, or `"compiles"` is `false`, stop: show the user
+   the difference, add the missing decision to the brief and draft again. Only then
+   point `check` at it. **It is model-written code**, and a build copy is not a
    sandbox. The command never runs it. `"compiles": true` means only that the file
    parses. `"compiles": false` means the file does not parse or, in the function
    form, that the reply is not just that function. That second case comes with a warning.
@@ -232,6 +239,10 @@ python -I -B workflow.py plan JOB.json --reuse PRIOR_OUTPUT
 python -I -B workflow.py run JOB.json --reuse PRIOR_OUTPUT --execute --cap-usd APPROVED_USD
 ```
 
+The earlier approval covered the earlier run only. Show the user the new plan's
+`ceiling_usd` beside what the earlier run already spent (`reported_usd` and
+`reserved_usd` in its `result.json`), and get a new `APPROVED_USD` before `run`.
+
 - **A stage is reused only if its inputs are identical**: file bytes, request, brief,
   recipe, model, effort, prompt text and the evidence from earlier stages. A
   changed stage is paid again, and so is any later stage that receives different
@@ -264,7 +275,8 @@ python -I -B workflow.py run JOB.json --reuse PRIOR_OUTPUT --execute --cap-usd A
   `answers/` and a `reused.json` marker.
 - The earlier folder is only read. A resumed run can itself be resumed.
 - An alias such as `haiku` counts as the same model even if the provider has moved
-  it since. Omit the flag after an update to Bare Agents or after a long gap.
+  it since. Omit the flag after an update to Bare Agents, or when you cannot confirm
+  that each alias still names the model it named when the earlier run was made.
 
 ## Vary the writers and reviewers
 

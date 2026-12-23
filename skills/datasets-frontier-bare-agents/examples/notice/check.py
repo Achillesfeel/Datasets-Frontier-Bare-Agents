@@ -4,8 +4,9 @@ from pathlib import Path
 
 def check():
     brief = Path(__file__).resolve().parent / "src" / "brief.md"
-    details = brief.read_text(encoding="utf-8").split("\n---\n")[-1].splitlines()
-    lines = Path("notice.txt").read_text(encoding="utf-8").splitlines()
+    details = brief.read_text(encoding="utf-8-sig").split("\n---\n")[-1].splitlines()
+    # utf-8-sig, as workflow.py reads originals: a Notepad byte-order mark is not part of the opening.
+    lines = Path("notice.txt").read_text(encoding="utf-8-sig").splitlines()
     if len(details) != 3 or not lines or lines[1:] != details:
         raise SystemExit("After the opening, copy the three approved lines exactly.")
     hook = lines[0]

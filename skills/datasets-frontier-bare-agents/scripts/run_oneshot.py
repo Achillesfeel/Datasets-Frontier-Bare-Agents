@@ -57,6 +57,7 @@ MAX_OVERHEAD = 3000
 DEFAULT_MAX_OUTPUT = 32000
 DEFAULT_TIMEOUT = 900            # was 1800: a hung agent held its slot for half an hour; no good recorded run needed more than 662 s
 CANNOT_FIT_BYTES = 2_400_000     # 1,000,000 tokens at the loosest measured rate (2.4 bytes a token, numbered source code)
+CMD_UNSAFE = re.compile(r'[\r\n"%&|<>^]')   # what cmd.exe acts on in an argument handed to a .cmd or .bat shim
 WARN_BYTES = 1_300_000           # dense text (notes, tables, logs) ran at 1.6 to 1.8 bytes a token: above this it may be refused
 
 
@@ -74,6 +75,10 @@ def oneshot_cmd(model: str, budget: float | None, effort: str | None, system: st
     found = shutil.which("claude")
     if found and found.lower().endswith((".cmd", ".bat")):
         cmd[0] = found  # without a shell, Windows finds only claude.exe by its bare name, never a shim
+        # a shim is run by cmd.exe, which cuts the line at a newline (dropping --tools "" and the budget) and reads " % & | itself
+        if CMD_UNSAFE.search(system):
+            raise ValueError("the system prompt holds a line break or one of \" % & | < > ^, which cmd.exe would act on "
+                             f"when it runs {found}; take them out, or install the native claude.exe")
     return cmd
 
 
@@ -345,7 +350,12 @@ def answer_names(packets: list[Path], out_dir: Path | None = None) -> dict[Path,
 def probe(cmd: list[str], env: dict, timeout: int) -> dict:
     pcmd = list(cmd)
     if "--max-budget-usd" in pcmd:
-        pcmd[pcmd.index("--max-budget-usd") + 1] = str(bare.ONESHOT_PROBE_USD)
+        at = pcmd.index("--max-budget-usd") + 1
+        try:   # lowered to the probe figure, never raised above what one agent may spend
+            if float(pcmd[at]) > bare.ONESHOT_PROBE_USD:
+                pcmd[at] = str(bare.ONESHOT_PROBE_USD)
+        except ValueError:
+            pcmd[at] = str(bare.ONESHOT_PROBE_USD)
     observed = []
 
     def read(stdout):
@@ -363,12 +373,26 @@ def recovered_path(out: Path) -> Path:
     return out.with_name(out.name.removesuffix(".answer.md") + ".recovered.json")
 
 
+def part_path(out: Path) -> Path:
+    """Where an answer is written before it is moved onto `out`: a name no longer than the shortest answer name, so
+    a write that fitted the name limit before still does."""
+    return out.with_name(f"{uuid.uuid4().hex[:6]}.part")
+
+
+def cannot_fit(size: int) -> str:
+    return (f"not sent: {size / 1e6:.1f} MB cannot fit in one agent (about {CANNOT_FIT_BYTES / 1e6:.1f} MB "
+            "is the most for source code, and about 1.3 MB for notes, tables or logs); split the packet")
+
+
 def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, timeout: int, contract: bool = False,
             accept_embedded: bool = False) -> dict:
     row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, [])}
     try:
         if is_utf16(packet):
             return row | {"error": "not sent: packet is UTF-16; save it as UTF-8", "cost_usd": 0, "cost_known": True}
+        size = packet.stat().st_size
+        if size > 2 * CANNOT_FIT_BYTES:   # reading turns CRLF into LF, which can at most halve it. Before reading: a multi-GB file would run out of memory, which is not an OSError
+            return row | {"cost_usd": 0, "cost_known": True, "error": cannot_fit(size)}
         body = packet.read_text(encoding="utf-8-sig", errors="replace")
         bad = body.count("\ufffd") and body.count("\ufffd") - packet.read_bytes().count("\ufffd".encode("utf-8"))
         if bad:   # still sent, as before, but never silently; a U+FFFD the file really holds is not counted
@@ -381,8 +405,7 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         return row | {"error": f"cannot read the packet: {exc}", "cost_usd": 0, "cost_known": True}
     row["prompt_bytes"] = len(prompt.encode("utf-8"))
     if row["prompt_bytes"] > CANNOT_FIT_BYTES:
-        return row | {"cost_usd": 0, "cost_known": True, "error": f"not sent: {row['prompt_bytes'] / 1e6:.1f} MB cannot fit in one agent (about {CANNOT_FIT_BYTES / 1e6:.1f} MB "
-                               "is the most for source code, and about 1.3 MB for notes, tables or logs); split the packet"}
+        return row | {"cost_usd": 0, "cost_known": True, "error": cannot_fit(row["prompt_bytes"])}
     start = time.time()
     try:
         proc = bare.run_tree(cmd, input=prompt, timeout=timeout, env=env, cwd=out.parent)
@@ -398,12 +421,27 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
     synthetic = bool(models) and all(m == "<synthetic>" for m in models)   # the CLI's own message, not a model's answer
     cli_text = synthetic or bool(result and result.get("is_error") and text == result.get("result"))   # an error sentence: it belongs in the row's error only
     if text and not cli_text:
+        # written beside the answer and moved over it only when whole: a failed write must not empty an earlier answer
+        part = part_path(out)
         try:
-            with out.open("w", encoding="utf-8", newline="\n") as f:   # Path.write_text takes newline= only from 3.10
+            with part.open("w", encoding="utf-8", newline="\n") as f:   # Path.write_text takes newline= only from 3.10
                 f.write(text)
+            for wait_s in (0.05, 0.1, 0.2, 0.4, None):   # Windows: a scanner can hold the new file for a moment
+                try:
+                    os.replace(part, out)
+                    break
+                except PermissionError:
+                    if wait_s is None or os.name != "nt":
+                        raise
+                    time.sleep(wait_s)
             row["answer_bytes"] = len(text.encode("utf-8"))
         except OSError as exc:   # the agent is already paid for: keep its row
             write_error = f"cannot write the answer {out}: {exc}"
+        finally:   # also on Ctrl+C; after a good move there is nothing left to remove
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
     def noted(error: str) -> str:   # a failed write must show on every error return, not only the last
         return f"{error}; {write_error}" if write_error else error
 
@@ -416,14 +454,18 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
             "stop": result.get("stop_reason") or result.get("subtype")}
     failed = result.get("is_error") or synthetic
     if not failed and (incomplete(result) or proc.returncode):
-        return row | {"error": noted(f"incomplete answer ({row['stop']}, exit {proc.returncode})")}
+        return row | {"error": noted(f"incomplete answer ({row['stop']}, exit {proc.returncode})"),
+                      "limit_hit": bare.limit_hit(proc.stderr, proc.stdout)}
     if failed or not text.strip():
-        detail = str(failed and (result.get("result") or (text if synthetic else ""))
-                     or result.get("is_error") and result.get("subtype") or "empty answer")[:300]
+        whole = str(failed and (result.get("result") or (text if synthetic else ""))
+                    or result.get("is_error") and result.get("subtype") or "empty answer")
+        # a limit is looked for in the whole message, by the detector the other error returns use, not in the 300 shown
+        limited = bool(LIMIT_PATTERN.search(whole)) or bare.limit_hit(proc.stderr, proc.stdout)
+        detail = whole[:300]
         if "too long" in detail.lower():
             detail = (f"too long for one agent at {row['prompt_bytes'] / 1e6:.2f} MB: split this packet in two. Notes, tables and logs "
                       "hold more tokens in each byte than source code does. | " + detail)[:400]
-        return row | {"error": noted(detail), "limit_hit": bool(LIMIT_PATTERN.search(detail))}
+        return row | {"error": noted(detail), "limit_hit": limited}
     if write_error:
         return row | {"error": write_error}
     if contract:
@@ -547,8 +589,15 @@ def validate_limits(ap, a, n):
 
 
 def show_plan(a, steps, packets, ceiling, jobs):
-    sizes = [len(build_prompt(steps, p.read_text(encoding="utf-8-sig", errors="replace"), a.contract).encode("utf-8"))
-             for p in packets]
+    sizes = []
+    try:
+        for p in packets:
+            size = p.stat().st_size   # a packet too large to send is sized from the disk, not read into memory
+            body = "" if size > 2 * CANNOT_FIT_BYTES else p.read_text(encoding="utf-8-sig", errors="replace")
+            sizes.append(len(build_prompt(steps, body, a.contract).encode("utf-8")) + (0 if body else size))
+    except OSError as exc:   # it vanished or was locked after packet_inputs looked at it
+        print(f"run_oneshot: cannot read a packet: {exc}", file=sys.stderr)
+        return 2
     over = [p.name for p, size in zip(packets, sizes) if size > CANNOT_FIT_BYTES]
     print(json.dumps({"model": a.model, "packets": len(packets), "jobs": jobs, "probe_usd": bare.ONESHOT_PROBE_USD,
                       "ceiling_usd": round(ceiling, 10), "prompt_bytes": sum(sizes), "too_large": over,
@@ -559,11 +608,17 @@ def show_plan(a, steps, packets, ceiling, jobs):
 def load_check(cmd, env, a, out_dir, say):
     check = probe(cmd, env, min(a.timeout, 300))
     a.probe_cost = check.get("cost_usd")
-    with (out_dir / "probes.jsonl").open("a", encoding="utf-8") as log:
-        log.write(json.dumps({"cost_usd": a.probe_cost, "cost_known": a.probe_cost is not None,
-                              "model_ids": check.get("model_ids", []), "input_tokens": check.get("input_tokens"),
-                              "ok": "error" not in check and check["input_tokens"] <= MAX_OVERHEAD}) + "\n")
     say("probe cost " + (f"${check['cost_usd']:.6f}" if check.get("cost_usd") is not None else "unknown"))
+    line = json.dumps({"cost_usd": a.probe_cost, "cost_known": a.probe_cost is not None,
+                       "model_ids": check.get("model_ids", []), "input_tokens": check.get("input_tokens"),
+                       "ok": "error" not in check and check["input_tokens"] <= MAX_OVERHEAD})
+    unwritten = False
+    try:
+        with (out_dir / "probes.jsonl").open("a", encoding="utf-8") as log:
+            log.write(line + "\n")
+    except OSError as exc:   # the probe is already paid for: its result must still be reported
+        unwritten = True
+        say(f"cannot write to {out_dir / 'probes.jsonl'}: {exc}; the line was {line}")
     if "error" in check:
         say(check["error"])
         return 11 if check.get("limit_hit") else 12
@@ -572,7 +627,9 @@ def load_check(cmd, env, a, out_dir, say):
             "limit; something besides the stripped prompt is reaching the agent")
         return 12
     say(f"load check passed: {check['input_tokens']} tokens before the task (limit {MAX_OVERHEAD})")
-
+    if unwritten:   # a full disk: the answers would be paid for and lost
+        say("no packet was sent: the output folder cannot be written to")
+        return 2
     return 0
 
 
@@ -652,8 +709,14 @@ def launch(a, packets, steps, jobs, ceiling):
         row["run_id"] = run_id
         rows.append(row)
         try:
+            torn = False   # a line an earlier write left without its end (the disk filled) would swallow this row
+            if results.exists():
+                with results.open("rb") as f:
+                    if f.seek(0, os.SEEK_END):
+                        f.seek(-1, os.SEEK_END)
+                        torn = f.read(1) != b"\n"
             with results.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(row) + "\n")
+                f.write(("\n" if torn else "") + json.dumps(row) + "\n")
         except OSError as exc:   # one unwritable row must not cancel the other packets
             say(f"cannot write to {results}: {exc}; the row was {json.dumps(row)}")
             problem = f"row not saved: {exc}"
@@ -672,7 +735,7 @@ def launch(a, packets, steps, jobs, ceiling):
                         if old.is_dir() and not old.is_symlink():   # macOS says only "Operation not permitted"
                             raise OSError(f"a directory is in the way at {old}") from None
                         raise
-        except OSError as exc:
+        except (OSError, RuntimeError) as exc:   # RuntimeError: resolve() on a link loop, up to Python 3.12
             problem += ("; " if problem else "") + f"cannot clear the earlier answer: {exc}"
         if problem:   # still one row, so "rerun the rows with ok false" needs no hand work
             row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, []),
@@ -693,12 +756,15 @@ def launch(a, packets, steps, jobs, ceiling):
             stop.set()
         with lock:
             record(row)
-        if row.get("warnings"):
-            say(f"{packet.name}: WARNING {'; '.join(row['warnings'])}")
-        cost = f"${row['cost_usd']:.6f}" if row.get("cost_usd") is not None else "cost unknown"
-        say(f"{packet.name}: " + (f"done in {row['seconds']:.0f}s, in {row['input_tokens']:,} tok, out "
-                                  f"{row['output_tokens']:,} tok, {cost}" if row["ok"]
-                                  else f"ERROR {row.get('error')}"))
+        try:   # the row is recorded: an error in a progress line must not reach future.result() and cancel the queue
+            if row.get("warnings"):
+                say(f"{packet.name}: WARNING {'; '.join(row['warnings'])}")
+            cost = f"${row['cost_usd']:.6f}" if row.get("cost_usd") is not None else "cost unknown"
+            say(f"{packet.name}: " + (f"done in {row['seconds']:.0f}s, in {row['input_tokens']:,} tok, out "
+                                      f"{row['output_tokens']:,} tok, {cost}" if row["ok"]
+                                      else f"ERROR {row.get('error')}"))
+        except Exception as exc:
+            say(f"{packet.name}: {'done' if row.get('ok') else 'ERROR'} (no detail: {type(exc).__name__}: {exc})")
 
     with bare.exit_on_signals(), ThreadPoolExecutor(max_workers=jobs) as pool:
         futures = []
@@ -729,6 +795,10 @@ def main(argv: list[str] | None = None) -> int:
     ceiling = len(packets) * a.budget_usd + bare.ONESHOT_PROBE_USD
     if a.cap_usd is not None and ceiling > a.cap_usd + 1e-9:
         ap.error(f"including load check this batch needs {ceiling:g} dollars, over --cap-usd {a.cap_usd:g}")
+    try:   # before --plan as well: a plan must not pass for a run that is then refused
+        oneshot_cmd(a.model, a.budget_usd, a.effort, CONTRACT_SYSTEM if a.contract else DEFAULT_SYSTEM)
+    except ValueError as exc:   # a prompt cmd.exe would act on through a .cmd shim: a usage error, not a traceback
+        ap.error(str(exc))
     if a.plan:
         return show_plan(a, steps, packets, ceiling, jobs)
     return launch(a, packets, steps, jobs, ceiling)

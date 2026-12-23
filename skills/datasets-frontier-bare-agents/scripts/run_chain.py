@@ -49,7 +49,8 @@ The pick check: by default the script looks for the pick's words on its line (or
 With --live-index and --bridge, each pick goes to `bridge.py INDEX confirm PATH LINE "words"` instead; the live
 directory must hold the source root's files at the same relative paths. The bridge's `call` is imported once and
 every pick asked in this process; a bridge that cannot be imported safely runs as one process a pick.
-A pick the bridge fails on (the holder refuses, the bridge crashes, or a bridge process takes over 120 s) is dropped
+A pick the bridge fails on (the holder refuses or is busy, the bridge crashes or gives no verdict, or it takes over
+120 s) is dropped
 and counted with its reason in the summary and in w1/bridge_failures.json; the run goes on.
 
 Exit codes: 0 done; 1 apply left one or more edits out; 2 bad usage or config; 3 over the cap, nothing started;
@@ -67,6 +68,7 @@ from decimal import Decimal
 import fnmatch
 import hashlib
 import importlib.util
+import inspect
 import io
 import json
 import math
@@ -165,7 +167,8 @@ PART 2. A line that says only `=== FINAL`, then a report of at most 70 lines in 
 - For the owner: anything an edit cannot do, and anything that needs the owner's yes.
 - Beyond these edits: the three changes that would most improve these files, two lines each, from what you have read."""
 
-EDIT = re.compile(r"=== EDIT[^\n]*\n(.*?)\n--- before\n(.*?)\n--- after\n(.*?)\n?=== END", re.DOTALL)
+# Both markers start their line, as in own_lines: the text of an edit may name `=== END` inside a line.
+EDIT = re.compile(r"(?ms)^[^\S\n]*=== EDIT[^\n]*\n(.*?)\n--- before\n(.*?)\n--- after\n(.*?)\n?^[^\S\n]*=== END[^\n]*$")
 PREFIX = re.compile(r"(?m)^[^\S\n]*\d+\| ?")
 
 
@@ -177,18 +180,34 @@ class Stop(Exception):
 
 def put(p, t):
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8", newline="\n") as f:  # Path.write_text has no newline= before Python 3.10
-        f.write(t)
+    data = t.encode("utf-8")  # encoded first, then moved into place: the earlier file stays whole until then
+    try:
+        swap(p, data)
+    except PermissionError:
+        # Windows moves nothing over a file that a reader holds open, yet lets it be rewritten in place, as before.
+        p.write_bytes(data)
 
 
 def swap(p, data):
     """Write beside `p`, then move over it, so a kill never leaves half a file."""
-    temp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    p = p.resolve()  # the file itself, so a link stays a link
+    # A name of its own for every call: two threads of one process may write the same file. It starts with a dot,
+    # so a folder walk leaves out one that a hard kill left behind. Made 0666, a new file gets the umask's mode.
+    temp = p.with_name(f".{p.name}.{os.urandom(8).hex()}.tmp")
+    os.close(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
     try:
         temp.write_bytes(data)
         if p.exists():
             shutil.copymode(p, temp)
-        temp.replace(p)
+        for wait in (0.1, 0.3, None):
+            try:
+                temp.replace(p)
+                break
+            except PermissionError:
+                # Windows refuses while an editor, a scanner or a sync client holds the file: that is often brief.
+                if wait is None or not os.access(p, os.W_OK):  # a read-only file will not change by waiting
+                    raise
+                time.sleep(wait)
     finally:
         # copymode may have made the temp read-only, and Windows will not delete a read-only file.
         # A failed cleanup must not hide the error that brought us here.
@@ -211,12 +230,20 @@ def norm(s):
     return re.sub(r"\s+", " ", s).strip().strip("`\"'").lower()
 
 
+def spots(cand, body):
+    """Where `cand` sits in `body` as whole lines: text found inside a line is not a line the model was shown.
+
+    Spaces at either end of those lines may be missing from `cand`: models drop indentation and Markdown's line-break spaces.
+    """
+    return [m.end() for m in re.finditer(r"(?m)^[^\S\n]*(?=" + re.escape(cand) + r"[^\S\n]*$)", body)]
+
+
 def fit(before, body):
-    """The form of `before` that is in the file exactly once, and whether line prefixes had to come off."""
+    """The form of `before` that is in the file exactly once as whole lines, and whether line prefixes had to come off."""
     nofence = "\n".join(l for l in before.split("\n") if not l.strip().startswith("```"))
     for cand, pre in ((before, 0), (before.strip("\n"), 0), (nofence, 0), (PREFIX.sub("", before), 1),
                       (PREFIX.sub("", before).strip("\n"), 1)):
-        if cand.strip() and body.count(cand) == 1:
+        if cand.strip() and len(spots(cand, body)) == 1:
             return cand, pre
     return None, 0
 
@@ -285,7 +312,10 @@ def load_bridge(path):
     was = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        spec.loader.exec_module(mod)
+        # The text that was checked is what runs: the file may have been rewritten since it was read.
+        exec(compile(src, str(path), "exec"), mod.__dict__)
+        # A `call` that does not take (index, path, payload) is another contract: the command line still works.
+        inspect.signature(mod.call).bind("", "", {})
     except (Exception, SystemExit):  # noqa: BLE001  any failure to load means: use one process a pick, as before
         return None
     finally:
@@ -316,16 +346,27 @@ def only_run(out):
 
 def own_lines(a):
     """A writer's own lines, stripped: the file text quoted in each edit block, from `--- before` on, is left out."""
-    own = []
-    for part in re.split(r"(?m)^(?=[^\S\n]*=== EDIT)", a):
+    own, end = [], r"(?m)^[^\S\n]*=== END.*"
+    parts, i = re.split(r"(?m)^(?=[^\S\n]*=== EDIT)", a), 0
+    while i < len(parts):
+        part, i = parts[i], i + 1
         head, mark, quoted = part.partition("\n--- before\n")
         if not mark or not part.lstrip().startswith("=== EDIT"):
             own += part.split("\n")
             continue
+        # Quoted file text may hold EDIT and END lines too. A whole quoted block is passed over as a pair. When the
+        # lines never pair up, a quoted EDIT line stood alone: then the first piece with an END line closes the block.
+        for paired in (True, False):
+            text, j = quoted, i
+            while j < len(parts) and len(re.findall(end, text)) <= (j - i if paired else 0):
+                text, j = text + parts[j], j + 1
+            if len(re.findall(end, text)) > j - i:
+                break
         # The last END line closes the block, since quoted text may hold one too. With no END, all the rest is quoted.
-        ends = re.split(r"(?m)^[^\S\n]*=== END.*", quoted)
-        tail = ends[-1] if len(ends) > 1 else quoted.partition("=== END")[2]
+        ends = re.split(end, text)
+        tail = ends[-1] if len(ends) > 1 else text.partition("=== END")[2]
         own += head.split("\n") + tail.split("\n")
+        i = j
     return [l.strip() for l in own]
 
 
@@ -339,6 +380,8 @@ def resolve(path, pool):
 
 
 class Chain:
+    flight = None  # the stage whose agents are running now, until their receipts are counted
+
     def __init__(self, cfg_path, args):
         self.args = args
         try:
@@ -348,10 +391,18 @@ class Chain:
         base = Path(cfg_path).resolve().parent
         try:
             self.src = (base / cfg["source_root"]).resolve()
-            self.rules = (base / cfg["rules_file"]).read_text(encoding="utf-8")
+            rules = base / cfg["rules_file"]
+            try:
+                self.rules = rules.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise Stop(2, f"cannot read the rules file: {exc}")
             self.out = (base / cfg.get("output", "chain-out")).resolve()
             self.target = (base / cfg["target"]).resolve() if cfg.get("target") else None
-            self.editable = tuple(cfg.get("editable", [".md"]))
+            kinds = cfg.get("editable", [".md"])
+            # A bare ".md" would become ('.', 'm', 'd') and let nearly any file be edited.
+            if not isinstance(kinds, list) or not all(isinstance(k, str) and k.startswith(".") for k in kinds):
+                raise Stop(2, 'editable must be a list of file endings that each start with a dot, like [".md"]')
+            self.editable = tuple(kinds)
             self.tiers = {}
             for name in TIER_OF.values():
                 t = dict(cfg["tiers"][name])
@@ -360,8 +411,8 @@ class Chain:
                 if t["lenses"] not in (1, 2):
                     raise Stop(2, f"tiers.{name}.lenses must be 1 or 2")
                 if (type(t["budget_usd"]) not in (float, int) or not 0 < float(t["budget_usd"]) < math.inf
-                        or int(t["jobs"]) < 1 or not t.get("model")):
-                    raise Stop(2, f"tiers.{name} needs a model, jobs of 1 or more and budget_usd above zero")
+                        or type(t["jobs"]) is not int or t["jobs"] < 1 or not t.get("model")):
+                    raise Stop(2, f"tiers.{name} needs a model, whole-number jobs of 1 or more and budget_usd above zero")
                 self.tiers[name] = t
             self.wf = {}
             for w in cfg["workflows"]:
@@ -372,10 +423,11 @@ class Chain:
                 self.wf[name] = {f"{name}{i}": self.files_of(g) for i, g in enumerate(groups, 1)}
                 if not self.wf[name] or not all(self.wf[name].values()):
                     raise Stop(2, "each workflow needs at least one non-empty slice")
-        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        except (KeyError, TypeError, ValueError, OverflowError, NotImplementedError) as exc:  # glob: absolute pattern
             raise Stop(2, f"the config is missing or has a bad value: {exc}")
         except OSError as exc:
-            raise Stop(2, f"cannot read the rules file: {exc}")
+            # The rules file has its own message above: this is the source root or a file under it.
+            raise Stop(2, f"cannot read the source files: {exc}")
         if not self.wf:
             raise Stop(2, "the config names no workflows")
         self.slices = {s: f for w in self.wf.values() for s, f in w.items()}
@@ -400,18 +452,23 @@ class Chain:
 
     def files_of(self, entries):
         out = []
+        # A folder or a pattern never takes in this chain's own output: inside the root, with the progress record an
+        # earlier run left. Any other output folder keeps its files in, so the check in __init__ refuses it.
+        own = self.out != self.src and self.out.is_relative_to(self.src) and (self.out / "progress.json").is_file()
         for g in entries:
             if "*" in g:
                 # As with a folder, hidden files and __pycache__ stay out, unless the pattern itself names them.
                 named = [x for x in Path(g).parts if x.startswith(".") or x == "__pycache__"]
                 hits = sorted(p for p in self.src.glob(g)
-                              if all(any(fnmatch.fnmatch(x, n) for n in named)
+                              if p.is_file() and not (own and p.is_relative_to(self.out))
+                              and all(any(fnmatch.fnmatch(x, n) for n in named)
                                      for x in p.relative_to(self.src).parts
                                      if x.startswith(".") or x == "__pycache__"))
             elif (self.src / g).is_dir():
                 hits = sorted(p for p in (self.src / g).rglob("*")
-                              if p.is_file() and not any(x.startswith(".") or x == "__pycache__"
-                                                         for x in p.relative_to(self.src).parts))
+                              if p.is_file() and not (own and p.is_relative_to(self.out))
+                              and not any(x.startswith(".") or x == "__pycache__"
+                                          for x in p.relative_to(self.src).parts))
             else:
                 hits = [self.src / g]
             if not hits:
@@ -507,11 +564,20 @@ class Chain:
         progress = self.load("progress.json")
         if not isinstance(progress, dict) or not isinstance(progress.get("completed"), dict):
             raise Stop(2, "invalid progress record. Start from w1.")
-        if progress.get("inputs") != self.inputs(self.src) or progress["inputs"] != self.inputs(self.snap):
+        # A file that is gone or locked is a changed one, not a traceback.
+        try:
+            same = progress.get("inputs") == self.inputs(self.src) and progress["inputs"] == self.inputs(self.snap)
+        except OSError:
+            same = False
+        if not same:
             raise Stop(2, "source, snapshot or rules changed. Start from w1.")
         for stage in stages:
             recorded = progress["completed"].get(stage)
-            if not recorded or recorded != self.fingerprint(stage):
+            try:
+                same = bool(recorded) and recorded == self.fingerprint(stage)
+            except OSError:
+                same = False
+            if not same:
                 raise Stop(2, f"incomplete or changed {stage}. Finish the chain before applying.")
         return progress
 
@@ -552,7 +618,8 @@ class Chain:
         if not path.exists():
             return []
         records = []
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        # LF only: splitlines would also cut a receipt at a raw U+2028, U+2029 or U+0085 inside a string.
+        for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
             if not line.strip():
                 continue
             try:
@@ -600,6 +667,7 @@ class Chain:
             cmd += ["--cap-usd", str(ceiling)]
         self.progress["in_flight"] = dict(stage=stage, agents=n, ceiling_usd=str(ceiling),
                                           unknown=n + int(bool(self.overhead)))
+        self.flight = self.progress["in_flight"]
         self.save_progress()
         with open(d / "launch.log", "w", encoding="utf-8") as f:
             rc = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUTF8": "1"},
@@ -623,6 +691,7 @@ class Chain:
         with (self.out / "spend.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(receipt) + "\n")
         self.spend.append(receipt)
+        self.flight = None
         self.progress.pop("in_flight")
         self.save_progress()
         line = (f"{stage}: {t['model']} x{n}, exit {rc}, {agents}, {missing} missing receipts, "
@@ -630,11 +699,16 @@ class Chain:
                 f"{time.time() - start:.0f} s")
         print(line, flush=True)
         self.stat.append(line)
+        failed = rc not in OK_EXITS or not ok
+        if failed:
+            try:
+                print((d / "launch.log").read_text(encoding="utf-8", errors="replace")[-1500:])
+            except OSError:  # a log that is gone or locked must not replace the stop below
+                pass
         if stage == "w4" and (ok != n or len(rows) != n or rc == 10):
             absent = sorted({p.stem for p in (d / "packets").glob("*.md")} - self.successful_stems[stage])
             raise Stop(4, f"incomplete deciders: {', '.join(absent) or 'inconsistent receipts'}")
-        if rc not in OK_EXITS or not ok:
-            print((d / "launch.log").read_text(encoding="utf-8", errors="replace")[-1500:])
+        if failed:
             detail = "no successful answers" if not ok else "launcher failed"
             raise Stop(4, f"stopped at {stage}: {detail}, launcher exited {rc}")
 
@@ -663,11 +737,14 @@ class Chain:
         if not rel or len(w) < 12:
             return None
         m = re.search(r"\d+", line)
+        if m and len(m.group()) > 9:  # no line number is that long, and from 3.11 int() refuses past 4300 digits
+            return None
         n = int(m.group()) if m else 0
         if self.args.bridge:
             return (rel, n) if n >= 1 and self.bridge_confirms(rel, n, words.strip()) else None
         lines = self.text(rel).split("\n")
-        for i in sorted(range(max(1, n - 3), min(len(lines), n + 3) + 1), key=lambda i: abs(i - n)):
+        # With no line number there is no window: only words found exactly once will do.
+        for i in sorted(range(max(1, n - 3), min(len(lines), n + 3) + 1) if n >= 1 else (), key=lambda i: abs(i - n)):
             if w in norm(lines[i - 1]):
                 return rel, i
         hits = [i for i, l in enumerate(lines, 1) if w in norm(l)]
@@ -685,17 +762,25 @@ class Chain:
         # The same request `bridge.py INDEX confirm PATH LINE "words"` sends, and the same verdict: CONFIRMED or not.
         # bridge.call prints and exits 3 when the index is not live, 4 when the holder refuses.
         said = io.StringIO()
+        began = time.monotonic()
         try:
             with contextlib.redirect_stdout(said):
                 out = mod.call(str(self.args.live_index), "/confirm", {"path": rel, "line": int(n), "quote": words})
         except SystemExit as exc:
+            # Exit 3 with "busy": true is a live holder that was too slow: by process that pick is dropped as timed out.
+            if exc.code == 3 and re.search(r'"busy"\s*:\s*true', said.getvalue()):
+                return self.bridge_fails(rel, n, words, "the bridge timed out", said.getvalue())
             if exc.code == 3:
                 raise Stop(5, f"the live index {self.args.live_index} is not live: {said.getvalue().strip()[:300]}")
             why = "the holder refused (exit 4)" if exc.code == 4 else f"the bridge failed (exit {exc.code})"
             return self.bridge_fails(rel, n, words, why, said.getvalue())
         except Exception as exc:  # noqa: BLE001  a bridge process would exit 1 here: the pick is dropped and counted
             return self.bridge_fails(rel, n, words, f"the bridge failed ({type(exc).__name__})", str(exc))
-        return bool(isinstance(out, dict) and out.get("confirmed"))
+        if time.monotonic() - began > 120:  # by process this answer came too late and the pick is dropped: so here
+            return self.bridge_fails(rel, n, words, "the bridge timed out (120 s)")
+        if not isinstance(out, dict):
+            return self.bridge_fails(rel, n, words, f"the bridge gave no verdict ({type(out).__name__})", repr(out))
+        return bool(out.get("confirmed"))
 
     def bridge_fails(self, rel, n, words, reason, detail=""):
         """The bridge gave no verdict on this pick: it is dropped and counted with its reason, and the run goes on."""
@@ -709,6 +794,8 @@ class Chain:
             r = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
         except subprocess.TimeoutExpired:
             return self.bridge_fails(rel, n, words, "the bridge timed out (120 s)")
+        except (OSError, ValueError) as exc:  # a NUL in the words, a command line too long
+            return self.bridge_fails(rel, n, words, f"the bridge could not start ({type(exc).__name__})", str(exc))
         out = r.stdout.decode("utf-8", "replace")
         if r.returncode == 3:
             raise Stop(5, f"the live index {self.args.live_index} is not live: {out.strip()[:300]}")
@@ -730,7 +817,7 @@ class Chain:
                 before, _, after = rest.partition("\n--- after\n")
                 blocks.append((head, before, after, False))
         for head, before, after, whole in blocks:
-            h = dict(re.findall(r"(?m)^(id|path|line|rule|why)\s*:\s*(.*)$", head))
+            h = dict(re.findall(r"(?m)^(id|path|line|rule|why)[ \t]*:[ \t]*(.*)$", head))
             e = {"id": h.get("id", "").strip() or f"{tag}-{len(good) + len(dropped) + 1:02d}", "path": h.get("path", ""),
                  "line": h.get("line", ""), "rule": h.get("rule", ""), "why": h.get("why", ""), "before": before, "after": after}
             if not whole:
@@ -747,9 +834,11 @@ class Chain:
             body = self.text(rel)
             cand, pre = fit(before, body)
             if cand is None:
-                dropped.append({**e, "dropped": f"`before` is in the file {body.count(before.strip(chr(10)))} times, not once"})
+                dropped.append({**e, "dropped": f"`before` is in the file {len(spots(before.strip(chr(10)), body))} times, not once"})
                 continue
             e["before"] = cand
+            if not pre and cand != before and cand == before.strip("\n"):
+                e["after"] = after.strip("\n")  # the blank lines around both parts go together, or one is added to the file
             if pre:
                 e["after"] = PREFIX.sub("", after)
             elif cand not in (before, before.strip("\n")):
@@ -778,7 +867,7 @@ class Chain:
 
     def shown(self, e, n=8):
         body = self.text(e["path"])
-        i = body.index(e["before"])
+        i = (spots(e["before"], body) or [body.index(e["before"])])[0]  # its own line, not the same text inside another
         a = body[:i].count("\n")
         b = a + e["before"].count("\n")
         ls = body.split("\n")
@@ -915,10 +1004,12 @@ class Chain:
                     + ("\n".join(f"- {n}" for n in notes) or "(none)") + "\n")
                 self.stat.append(f"    workflow {w}: no decider started, no edits to decide; {len(notes)} notes in the report")
                 continue
-            parts = re.split(r"(?m)^=== FINAL[ \t]*$", self.answer("w4", w))
-            if len(parts) != 2 or not parts[1].strip():
+            a = self.answer("w4", w)
+            # The last marker opens the report: an edit may quote the marker line itself.
+            cut = list(re.finditer(r"(?m)^=== FINAL[ \t]*$", a))
+            if not cut or not a[cut[-1].end():].strip():
                 raise Stop(4, f"missing or incomplete final report for workflow {w}")
-            head, final = parts
+            head, final = a[:cut[-1].start()], a[cut[-1].end():]
             pool = sorted({f for s in self.wf[w] for f in self.slices[s]})
             good, dropped = self.parse_edits(head, pool, f"F-{w}")
             dump(staged / f"{w}-edits.json", {"edits": good, "dropped": dropped})
@@ -928,7 +1019,11 @@ class Chain:
         put(staged / "attempt.txt", self.progress["attempt"])
         if self.checked(STAGES[:-1])["attempt"] != self.progress["attempt"]:
             raise Stop(4, "another attempt replaced this run")
-        staged.rename(self.out / "final")
+        try:
+            staged.rename(self.out / "final")
+        except OSError as exc:
+            # A file held open on Windows refuses the move: stop with a report, the decisions stay in w4/decisions.
+            raise Stop(4, f"cannot move {staged} to {self.out / 'final'}: {exc}")
 
     def summary(self, why, stopped=False):
         report = "STOPPED.md" if stopped else "final/SUMMARY.md"
@@ -959,6 +1054,16 @@ class Chain:
         except Stop as stop:
             self.summary(stop.why, stopped=True)
             raise
+        except BaseException as exc:
+            # Ctrl-C or a full disk is no Stop, but the money spent so far is still reported. The error itself goes on.
+            with contextlib.suppress(Exception):
+                if self.flight:  # agents were started and their receipts not counted: say so, not 0 dollars
+                    self.spend.append(dict(agents=self.flight["agents"], answered=0, probes=0, reported_usd=0,
+                                           unknown=self.flight["unknown"]))
+                    self.stat.append("{stage}: stopped while {agents} agents ran; cost unknown, at most {ceiling_usd} dollars. "
+                                     "See {stage}/answers for the receipts.".format(**self.flight))
+                self.summary(f"stopped by {type(exc).__name__}: {exc}".rstrip(": "), stopped=True)
+            raise
         failed = sum(r["agents"] - r["answered"] for r in self.spend)
         # Stages reused from an earlier invocation still feed final/, so their failed agents count too.
         failed += sum(self.failed(st, p.stem) for st in STAGES[:STAGES.index(start)]
@@ -985,6 +1090,11 @@ class Chain:
         return path
 
     def apply(self, target):
+        # One at a time: the whole record of applied edits is loaded once and rewritten at each edit.
+        with only_run(self.out):
+            return self.apply_edits(target)
+
+    def apply_edits(self, target):
         self.checked([*STAGES, "final"])
         decisions = {w: self.load(f"final/{w}-edits.json")["edits"] for w in self.wf}
         for w, edits in decisions.items():
@@ -1024,8 +1134,8 @@ class Chain:
                     rep.append(f"NOT APPLIED  {e['id']}  {e['path']}: `before` is no longer in the file exactly once")
                     continue
                 new = e["after"]
-                old = cand + "\n" if new == "" and cand + "\n" in body else cand
-                at = body.index(old)
+                at = spots(cand, body)[0]
+                old = cand + "\n" if new == "" and body.startswith(cand + "\n", at) else cand
                 # Splice only what differs into the raw text, so every other line keeps its own ending.
                 same = len(os.path.commonprefix([old, new]))
                 at, old, new = at + same, old[same:], new[same:]
@@ -1053,14 +1163,21 @@ class Chain:
                     rep.append(f"NOT APPLIED  {e['id']}  {e['path']}: cannot write the file: {exc}")
                     continue
                 rep.append(f"applied      {e['id']}  {e['path']}")
-        earlier = "\n" + report.read_text(encoding="utf-8") if report.is_file() else ""
-        swap(report, (f"# Applied to {target}\n\n" + "\n".join(rep) + "\n" + earlier).encode("utf-8"))
+        written = True
+        try:
+            earlier = "\n" + report.read_text(encoding="utf-8") if report.is_file() else ""
+            swap(report, (f"# Applied to {target}\n\n" + "\n".join(rep) + "\n" + earlier).encode("utf-8"))
+        except (OSError, ValueError) as exc:
+            # The edits are in and recorded: a report that cannot be written must not hide what was done.
+            written = False
+            print(f"run_chain: cannot write the report {report}, the list below is the only copy: {exc}", file=sys.stderr)
         n = sum(r.startswith("applied") for r in rep)
         already = sum(r.startswith("already in") for r in rep)
         left = len(rep) - n - already
         print(f"{n} applied, " + (f"{already} already applied, " if already else "") + f"{left} not")
-        print("\n".join(r for r in rep if not r.startswith("applied")))
-        print(f"report: {self.out / 'final/APPLY.md'}")
+        print("\n".join(r for r in rep if not (written and r.startswith("applied"))))
+        if written:
+            print(f"report: {self.out / 'final/APPLY.md'}")
         return 1 if left else 0
 
 

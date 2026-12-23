@@ -145,12 +145,14 @@ class Holder:
         self.server.server_close()
 
 
-BRIDGES = ["fake"] + (["prefetch"] if REAL_BRIDGE.is_file() else [])
+BRIDGES = ["fake", "prefetch"]
 
 
 @pytest.fixture(params=BRIDGES)
 def bridge(request, tmp_path):
     if request.param == "prefetch":
+        if not REAL_BRIDGE.is_file():   # shown as skipped in the report, not left out unseen
+            pytest.skip(f"no prefetch bridge at {REAL_BRIDGE}")
         return REAL_BRIDGE
     p = tmp_path / "bridge.py"
     p.write_text(FAKE_BRIDGE, encoding="utf-8")

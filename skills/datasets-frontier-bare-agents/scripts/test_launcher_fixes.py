@@ -111,11 +111,7 @@ class ToolWorkerEnv(Base):
     def test_listed_skills_env_allow_list(self):
         self.check_env(json.loads(tw.listed_skills(FAKE_CMD, self.dir, 60)[0])["env"])
 
-    def test_pass_env_adds_a_name(self):
-        with mock.patch.object(tw, "PASS_ENV", ["MY_EXTRA"]):
-            self.check_env(json.loads(tw.run_one(STDIN_CMD, self.dir, "x", 60)["report"])["env"], extra_passed=True)
-
-    def test_pass_env_never_adds_the_sessions_own_names(self):
+    def test_pass_env_adds_a_name_but_never_the_sessions_own(self):   # one start checks both: the name is in, theirs are out
         with mock.patch.object(tw, "PASS_ENV", ["MY_EXTRA", "CLAUDECODE", *SESSION_OWN]):
             self.check_env(json.loads(tw.run_one(STDIN_CMD, self.dir, "x", 60)["report"])["env"], extra_passed=True)
 
@@ -167,10 +163,7 @@ class OneshotEncodingAndEnv(Base):
     def test_env_allow_list(self):
         self.check_env(self.run_packet()["env"])
 
-    def test_pass_env_adds_a_name(self):
-        self.check_env(self.run_packet(["MY_EXTRA"])["env"], extra_passed=True)
-
-    def test_pass_env_never_adds_the_sessions_own_names(self):
+    def test_pass_env_adds_a_name_but_never_the_sessions_own(self):
         self.check_env(self.run_packet(["MY_EXTRA", "CLAUDECODE", *SESSION_OWN])["env"], extra_passed=True)
 
     def test_cli_pass_env_option(self):
@@ -200,11 +193,7 @@ class DoerPromptOnStdin(Base):
         prompt = "x" * 40_000
         self.assertEqual(json.loads(tw.run_one(STDIN_CMD, self.dir, prompt, 60)["report"])["echo"], prompt)
 
-    def test_prompt_starting_with_a_dash(self):
-        self.assertEqual(json.loads(tw.run_one(STDIN_CMD, self.dir, "- fix the bug", 60)["report"])["echo"],
-                         "- fix the bug")
-
-    def test_prompt_not_in_argv(self):
+    def test_prompt_starting_with_a_dash_is_not_in_argv(self):   # the stand-in parses no options: argv is where a dash could be misread
         with mock.patch.object(tw.bare, "WorkerTree", wraps=tw.WorkerTree) as tree:
             tw.run_one(STDIN_CMD, self.dir, "- secret task", 60)
         self.assertNotIn("- secret task", tree.call_args.args[0])

@@ -114,9 +114,10 @@ def trace(status, quote="ok"):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=HERE)
+        # System temp: a read-only install still runs, and a killed run leaves nothing beside the shipped scripts.
+        temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()  # workflow.py compares resolved paths, and TEMP can be an 8.3 name.
         self.out = self.base / "out"
         self.src = self.base / "src"
         self.src.mkdir()
@@ -187,19 +188,24 @@ class Workflow(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_invalid_config_before_launch(self):
-        for args in (
-            {"files": ["../x"]},
-            {"output": "src/result"},
-            {"check": "echo hi"},
-            {"apply": True},
-            {"jobs": False},
-            {"budget_usd": -0.1},
-            {"recipe": "contest", "writers": [{}]},
+        (self.base / "x").write_text("outside")  # It exists, so only the path rule can refuse it.
+        clean = self.job
+        for args, rule in (
+            ({"files": ["answer.txt", "locked.txt", "../x"]}, "invalid or missing relative file '../x'"),
+            ({"output": "src/result"}, "fresh output directory outside root"),
+            ({"check": "echo hi"}, "checks must be trusted argv lists"),
+            ({"apply": True}, "unknown job keys ['apply']"),
+            ({"jobs": False}, "invalid jobs count"),
+            ({"budget_usd": -0.1}, "expected a positive USD amount"),
+            ({"recipe": "contest", "writers": [{}]}, "contest needs 2 to 10 writers"),
         ):
-            old = self.job.copy()
-            self.job.update(args)
-            self.cli("plan", code=2)
-            self.job = old
+            with self.subTest(args=args):
+                self.job = {**clean, **args}  # Built per case: a red case must not leave its fault for the next.
+                # Exit 2 is also a run without --execute, so each path must name its own rule.
+                for command in (("plan",), ("run", "--execute", "--cap-usd", "5")):
+                    self.cli(*command, code=2)
+                    self.assertIn(rule, self.stderr, command)
+        self.assertFalse((self.base / "launched").exists())
         self.assertFalse(self.out.exists())
 
     def test_quick_patch_and_retry_preserves_old_output(self):
@@ -280,15 +286,22 @@ class Workflow(unittest.TestCase):
         self.assertFalse((self.out / "write").exists())
 
     def test_bad_edits(self):
-        for i, edit in enumerate(
-            ({"line": True}, {"file": "locked.txt"}, {"line": 3}, {"text": "bad"}, {"file": "../outside"})
-        ):
-            self.job.update(recipe="quick", output=f"bad{i}")
-            self.out = self.base / self.job["output"]
-            answer = self.answers["write/w1"] = write("ok")
-            answer["edits"][0].update(edit)
-            self.execute(4)
-            self.assertFalse((self.out / "builds").exists())
+        # Exit 4 is also a missing receipt, so each case names its rule. A job cannot list "../outside" as
+        # editable, so the allowlist is the only guard an edit's path meets.
+        for i, (edit, rule) in enumerate((
+            ({"line": True}, "invalid or duplicate line"),
+            ({"file": "locked.txt"}, "edit outside editable paths"),
+            ({"line": 3}, "line outside answer.txt"),
+            ({"text": "bad"}, "a fix must change at least one line"),
+            ({"file": "../outside"}, "edit outside editable paths"),
+        )):
+            with self.subTest(edit=edit):
+                self.job.update(recipe="quick", output=f"bad{i}")
+                self.out = self.base / self.job["output"]
+                answer = self.answers["write/w1"] = write("ok")
+                answer["edits"][0].update(edit)
+                self.assertEqual(self.execute(4)["reason"], rule)
+                self.assertFalse((self.out / "builds").exists())
 
     def test_contest_blind_and_exact(self):
         self.job.update(recipe="contest")
@@ -412,18 +425,20 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
     def test_fence_does_not_excuse_a_false_citation(self):
         self.job.update(recipe="adversarial")
         self.answers["challenge/w1"] = "```json\n" + json.dumps(trace("challenge", "absent")) + "\n```"
-        self.execute(4)
+        self.assertEqual(self.execute(4)["reason"], "challenge citation does not match")
         self.assertFalse((self.out / "adjudicate").exists())
 
     def test_bad_evidence(self):
         self.job.update(recipe="adversarial")
         self.answers["challenge/w1"] = trace("clear", "does not exist")
-        self.execute(4)
+        # Exit 4 is any stop, so the reason must be the citation.
+        self.assertEqual(self.execute(4)["reason"], "challenge citation does not match")
+        self.assertFalse((self.out / "adjudicate").exists())
 
     def test_insufficient_evidence(self):
         self.job.update(recipe="adversarial")
         self.answers["challenge/w1"] = {"status": "insufficient", "reason": "missing sample"}
-        self.execute(6)
+        self.assertEqual(self.execute(6)["reason"], "insufficient evidence: missing sample")
 
     def witness(self):
         self.job.update(recipe="adversarial", witness_check=[*PY, str(self.base / "witness.py")])
@@ -431,7 +446,7 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
     def test_local_witness_blocks_incorrect_clear(self):
         self.witness()
         self.answers["write/w1"] = write("okay")
-        self.execute(6)
+        self.assertEqual(self.execute(6)["reason"], "witness blocked w1, exit 0")
 
     def test_local_witness_disproves_objection(self):
         self.witness()
@@ -452,7 +467,7 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
     def test_local_witness_invalid_input(self):
         self.witness()
         self.answers["challenge/w1"]["input"] = []
-        self.execute(6)
+        self.assertEqual(self.execute(6)["reason"], "witness blocked w1, exit 2")
 
     def packet(self, stage, name):
         """The untrusted evidence a worker received."""
@@ -548,15 +563,24 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.answers["limit"] = "write"
         self.execute(11)
         summary = (self.out / "SUMMARY.md").read_text(encoding="utf8")
-        self.assertIn("overruled", summary)
-        self.assertNotIn("the writer ran", summary)
+        # The whole sentence: a phrase the tool never prints cannot be shown absent.
+        self.assertIn(
+            "\nThe reader said no change is needed. The check exited 1 on the untouched files, "
+            "so that verdict was overruled and a writer was needed.\n",
+            summary,
+        )
+        self.assertIn("| Write | w1 | Exit 11 |", summary)
         self.job.update(check=PY + ["-c", "pass"], output="passing")
         self.out = self.base / "passing"
         self.answers["limit"] = "review"
         self.execute(11)
         summary = (self.out / "SUMMARY.md").read_text(encoding="utf8")
-        self.assertIn("no writer was called", summary)
-        self.assertNotIn("went to review", summary)
+        self.assertIn(
+            "\nThe reader said no change is needed. The check exited 0 on the untouched files, "
+            "so no writer was called and that verdict needed a review.\n",
+            summary,
+        )
+        self.assertIn("| Review | reader | Exit 11 |", summary)
 
     def test_contest_writers_run_whatever_the_reader_says(self):
         self.job.update(recipe="contest", check=PY + ["-c", "pass"])
@@ -660,11 +684,11 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.assertIn("malformed", (self.out / "repair2/1/packets/rung2.md").read_text())
 
     def test_gated_check_timeout_fails_the_rung(self):
-        self.gated(check_timeout=1)
+        self.gated(check_timeout=5)  # Every check gets this limit, and a busy PC can take over 1 s to start Python.
         (self.base / "slow.py").write_text(
             "import time\nfrom pathlib import Path\n"
             "first = Path('answer.txt').read_text().splitlines()[0]\n"
-            "if first == 'slow':\n    time.sleep(5)\nraise SystemExit(first != 'ok')\n"
+            "if first == 'slow':\n    time.sleep(30)\nraise SystemExit(first != 'ok')\n"
         )
         self.job["check"] = PY + [str(self.base / "slow.py")]
         self.answers["write/rung1"] = write("slow")
@@ -765,6 +789,7 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.assertEqual(result["calls"][1]["reserved_usd"], 0.1)
 
     def test_brief_failures_leave_no_draft(self):
+        clean = self.answers.copy()
         for i, (fault, code) in enumerate((
             ({"limit": "brief"}, 11),
             ({"missing": "brief"}, 4),
@@ -774,12 +799,10 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
             with self.subTest(fault=fault):
                 self.job["output"] = f"out{i}"
                 self.out = self.base / f"out{i}"
-                old = self.answers.copy()
-                self.answers.update(fault)
+                self.answers = {**clean, **fault}  # Built per case: a red case must not leave its fault for the next.
                 printed, result = self.brief(code)
                 self.assertIsNone(printed["draft"])
                 self.assertEqual(result["verdict"], "stopped")
-                self.answers = old
 
     def test_brief_keeps_an_off_format_draft_with_warnings(self):
         self.answers["brief/draft"] = "## Goal\n" + "word " * 130
@@ -967,6 +990,7 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.assertEqual((printed["unknown"], printed["reserved_usd"]), (1, 0.1))
 
     def test_check_failures_leave_no_draft(self):
+        clean = self.answers.copy()
         for i, (fault, code) in enumerate((
             ({"limit": "check"}, 11),
             ({"missing": "check"}, 4),
@@ -978,11 +1002,9 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
             with self.subTest(fault=fault):
                 self.job["output"] = f"out{i}"
                 self.out = self.base / f"out{i}"
-                old = self.answers.copy()
-                self.answers.update(fault)
+                self.answers = {**clean, **fault}  # Built per case: a red case must not leave its fault for the next.
                 printed, result = self.draft_check(code)
                 self.assertEqual((printed["draft"], result["verdict"]), (None, "stopped"))
-                self.answers = old
 
     def python_job(self, reply=FUNCTION, **files):
         """An all-Python job. Names hold a hyphen and the two modules import each other."""
@@ -1342,15 +1364,18 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.assertNotIn("reuse", json.loads((self.out / "plan.json").read_bytes()))
 
     def test_reuse_chains_and_reports_each_cost_once(self):
-        self.stopped("review")
-        self.answers["limit"] = "review"
-        self.assertEqual(self.resume(11)["reported_usd"], 0)
-        self.answers.pop("limit")
+        self.assertEqual(self.stopped("write")["reported_usd"], 0.012)
+        # The middle run pays for its own writer before it stops, at a price no other call has.
+        self.answers.update(limit="review", cost=0.02)
+        self.assertEqual(self.resume(11)["reported_usd"], 0.022)
+        self.assertEqual(self.launches(), ["write", "review"])
+        del self.answers["limit"], self.answers["cost"]
         self.job["output"], self.out = "third", self.base / "third"
         (self.base / "launches").unlink()
         result = self.resume(prior="again")
         self.assertEqual(self.launches(), ["review"])
-        self.assertEqual((result["reported_usd"], result["reuse"]["original_usd"]), (0.012, 0.024))
+        # 0.012 from the first run and 0.022 from the second: neither lost, neither counted twice.
+        self.assertEqual((result["reported_usd"], result["reuse"]["original_usd"]), (0.012, 0.034))
 
     def test_changed_inputs_are_never_reused(self):
         (self.base / "BRIEF.md").write_text("Goal: x")

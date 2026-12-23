@@ -122,10 +122,10 @@ This cap fits up to three packets.
 
 Doers have the tools you name and work in one folder each. Start with one folder and the fewest tools.
 
-Make each folder a git worktree of one clone made for the wave, so its changes show as a diff and every doer shares one copy of the history: `git -C CLONE worktree add --detach FOLDER COMMIT`, with FOLDER a full path (a relative one is taken from CLONE, not from where you stand). A full clone per agent once filled a disk: 390 copies of the same few histories, 20 GB. Once the wave is checked and its changes kept, remove each with `git -C CLONE worktree remove --force FOLDER`, then `git -C CLONE worktree prune`. `--force` also drops the folder's own `.claude/` and any uncommitted change.
+Make each folder a git worktree of one clone made for the wave, so its changes show as a diff and every doer shares one copy of the history: `git -C CLONE worktree add --detach FOLDER COMMIT`, with FOLDER a full path (a relative one is taken from CLONE, not from where you stand). A full clone per agent once filled a disk: 390 copies of the same few histories, 20 GB. Once the wave is checked, keep each folder's changes outside the folder: commit them on a named branch (`git -C FOLDER switch -c wave/NAME`, with a different NAME for each folder, then add and commit the changed files; a commit left on the detached HEAD is lost), and copy its `result.json` and `stderr.txt` to a folder of its own under WORK. Only then remove each with `git -C CLONE worktree remove --force FOLDER`, then `git -C CLONE worktree prune`. `--force` also drops the folder's own `.claude/` and any uncommitted change. The branches live only in CLONE: fetch or push them to the repository you keep before you delete CLONE.
 
 ```sh
-python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/one" --model sonnet --effort medium --tools Read,Edit,Write --budget-usd 0.60 --max-turns 40 --timeout 1200 --jobs 1 --out "WORK/live.jsonl"
+python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/one" --model sonnet --effort medium --tools Read,Edit,Write --budget-usd 0.60 --max-turns 40 --timeout 2700 --jobs 1 --out "WORK/live.jsonl"
 ```
 
 This command starts Claude. Its printed ceiling is US$1.20, one worker plus one probe at the worker limit.
@@ -229,7 +229,7 @@ Run the free plan from the Bare Agents skill folder. This cap fits up to six rea
 python -I -B scripts/run_oneshot.py --prompt-file "WORK/job/steps.txt" --packets-dir "WORK/job/in" --out-dir "WORK/job/out" --model claude-opus-5-6 --effort low --jobs 4 --budget-usd 0.70 --cap-usd 4.25 --plan
 ```
 
-- Include the possible second pass and its probe in the approved job budget.
+- Include the possible second pass and its probe in the approved job budget: ask for the first-pass ceiling plus a named second-pass allowance. If the second-pass plan prints a ceiling above that allowance, stop and ask again.
 - After approval, remove only `--plan`. Add `--confirm-count` if the plan gives a count.
 - Check the exit code and rows before you use any answer.
 
@@ -244,7 +244,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 
 - The check compares quotes with the packet and current project. A match confirms text, not the conclusion.
 - Plan the retry separately with `WORK/second` in place of `WORK/job`.
-- Check it against `WORK/packets/wide`, then stop. Do not start a third pass.
+- Check it from the Prefetch skill folder with `python -I -B scripts/questions.py check "WORK/packets/wide" "WORK/second" --root "PROJECT/src" > "WORK/checked-second.json"`, then stop. Do not start a third pass.
 - Inspect the source yourself for invalid rows.
 - A second pass can cost more than individual reads.
 - Keep the original reports, packets and answers.

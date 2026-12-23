@@ -14,14 +14,14 @@ Cost follows turns times context: every tool call re-reads the whole conversatio
 - Skip agents for one or two known reads. Script mechanical answers.
 - Pick the model from [which model for which job](references/full-guide.md#which-model-for-which-job).
 - Use `run_oneshot.py` to judge a complete [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet without tools.
-- Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools. To patch known text files, use `workflow.py` instead.
+- Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools. To give the doer a skill, read [skilled agents](references/skilled-agents.md) first.
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
 - Use `workflow.py` to propose a locally checked patch to known text files. See the [examples](examples/README.md).
 
-For a change that matters, take the [measured route](references/workflows.md#start-from-a-brief). Plan and approve each paid step:
+For a change that matters, take the [measured route](references/workflows.md#start-from-a-brief). `brief` and `check` each call a model and step 3 runs the paid job, so confirm that approval covers each of the three before you run it:
 
 1. State the whole job. `workflow.py brief` drafts a list of what to state. The user must read and correct it, then save it as the job's `brief_file`. A precise request can skip the draft.
-2. `workflow.py check` drafts the check. Read it before the job runs it: a wrong check certifies a wrong patch, and the measured runs skipped this step. Use Opus as `check_model` when a wrong patch is costly. Haiku could not write it.
+2. `workflow.py check` drafts the check. Before the job runs it, read it and confirm it fails on the fault and passes on the wanted behaviour: a wrong check certifies a wrong patch, and the measured runs ran their checks unread. Use Opus as `check_model` when a wrong patch is costly. Sonnet costs about half as much a check and gave the 3 wrong below. Haiku could not write it.
 3. Recipe `gated` with a model `ladder` then runs behind that check. The measured runs set `stop_if_baseline_passes` and `share_check_output` to `true`. Both default to `false`. The second sends check log text to a model.
 
 On 24 fresh jobs with a model standing in for the user, these commands gave 23 of 24 correct and none wrong with Opus drafting the check, and 19 of 24 with 3 wrong with Sonnet. Opus alone on the vague request gave 22 of 48. With a precise request and no check, a Sonnet one-shot fixed 36 of 36 jobs that needed a fix; the route's gain was leaving sound code alone.
@@ -63,7 +63,7 @@ python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPRO
 - Only `run_oneshot.py` takes `--plan`. Remove it to launch. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan, so its first run is paid.
 - Each launcher takes different flags. Get them from [commands](references/commands.md) before you launch.
 - Put the full path to Prefetch's `job_packet.py` in a workflow job's `prefetch` key. `workflow.py` does not search for it. Only `examples/prepare.py` does.
-- Before you launch doers or chains, show the user the model, count, tools and total cost. For a chain, the total is its `--cap-usd`. Doers have no total cap flag: multiply `--budget-usd` by the number of doers, then add the probe cost.
+- Before you launch doers or chains, show the user the model, count, tools and total cost. For a chain, the total is its `--cap-usd`. Doers have no total cap flag: multiply `--budget-usd` by the number of doers, then add one more `--budget-usd` for the probe, which can spend up to a full run's budget.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.
 - Ask only for missing facts that block the work.
 - Allow a nominal 5 US cents per one-shot batch for its probe, not per agent. Doers probe separately.

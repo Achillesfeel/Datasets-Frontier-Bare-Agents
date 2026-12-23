@@ -42,4 +42,4 @@ def test_x014_macos_free_memory_is_read_and_caps_settings(monkeypatch):
     assert calls and "vm_stat" in calls[0][0]
     got, notes = cal.settings(8, avail, None, False)
     assert got == {"low": 1, "middle": 1, "upper": 1}
-    assert any("Free memory allows about 1" in n for n in notes)
+    assert any("Free memory (1500 MB) is below" in n for n in notes)

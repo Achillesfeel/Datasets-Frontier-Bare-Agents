@@ -1,6 +1,10 @@
 """Offline launcher checks. All process boundaries use mocks and all settings are fixtures."""
 
+import builtins
+import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -119,6 +123,21 @@ def test_launch_settings_are_temporary_and_no_memory_is_opened(tmp_path, monkeyp
         if self.name in ("CLAUDE.md", "CLAUDE.local.md"):
             pytest.fail("opened memory")
         return real(self, *args, **kwargs)
+
+    # Path.open is one way in of several: the same check for open(), io.open, os.open and shutil's copies.
+    def watch(module, name):
+        route = getattr(module, name)
+
+        def guarded(*args, **kwargs):
+            for file in args[:2]:   # the path, and for a copy where it goes
+                if isinstance(file, (str, os.PathLike)) and os.path.basename(os.fspath(file)) in ("CLAUDE.md", "CLAUDE.local.md"):
+                    pytest.fail("opened memory")
+            return route(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, guarded)
+
+    for module, name in ((builtins, "open"), (io, "open"), (os, "open"), (shutil, "copyfile")):
+        watch(module, name)
 
     seen = []
 

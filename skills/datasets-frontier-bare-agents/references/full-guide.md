@@ -1,6 +1,6 @@
 # Bare Agents operations
 
-Start with the [short guide](../SKILL.md). Before each launch, add the most it can cost to what this job has already spent. Count the full cap of any agent that is still running or whose cost is unknown. The total must stay within the spend the user approved for this job. A budget is a ceiling, not a target. Plan the smallest trial that can show whether the approach works, before you widen it.
+Start with the [short guide](../SKILL.md). Before each launch, add the most it can cost to what this job has already spent. Count the full budget of any agent that is still running or whose cost is unknown. The total must stay within the spend the user approved for this job. A budget is a ceiling, not a target. Plan the smallest trial that can show whether the approach works, before you widen it.
 
 - One known file or a mechanical answer usually needs no worker.
 - A one-shot receives one prompt plus one packet. It gets no tools. The CLI can add turns of its own to finish a long answer. `cost_usd` in the packet's row covers them.
@@ -20,7 +20,7 @@ python -I -B scripts/bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.p
 - Run both from the Bare Agents skill folder. Neither searches for Prefetch.
 - `<prefetch skill>` is the full path to `skills/datasets-frontier-prefetch` in a Prefetch clone or installed copy.
 - `<index>` is the full path to `LANE/index`, made by Prefetch's `lane.py open`. `<path>` is relative to the folder that lane was opened on, so open it on the same `--root` the packets used.
-- `<line>` is the number of the line that holds the exact words, such as `12`. Count it in the `<path>` file as indexed.
+- `<line>` is the number of the line that holds the exact words, such as `12`. Count it in the `<path>` file as it is on disk now: confirm reads the current file, not the index.
 - `<work>/asks.json` is a JSON list of read-only requests, such as the one below. The batch takes `confirm`, `lines`, `find`, `ask` and `copies`.
 
 ```json
@@ -40,7 +40,7 @@ python -I -B scripts/calibrate.py                 # the reading and three settin
 python -I -B scripts/calibrate.py --volume middle # one number for --jobs (--kind no-tools for one-shots)
 ```
 
-It gives three settings, **low**, **middle** and **upper**. On a Claude subscription you have not run agents on before, use low, because the script cannot see its usage limit. Otherwise use middle. Use upper only after reading [wide waves](wide-waves.md). Put your pick on the launch card below and carry on. One launch runs at most 16 at once (`--jobs` 1 to 16), and `--volume` never prints more. Widen or narrow a running doer wave with `--control`.
+It gives three settings, **low**, **middle** and **upper**. Use middle only when receipts from an earlier run on this login show that agents have run on this Claude subscription. Without them use low, because the script cannot see its usage limit. Use upper only after reading [wide waves](wide-waves.md). Put your pick on the launch card below and carry on. One launch runs at most 16 at once (`--jobs` 1 to 16), and `--volume` never prints more. Widen or narrow a running doer wave with `--control`.
 
 ## Rules for every wave
 
@@ -52,7 +52,7 @@ It gives three settings, **low**, **middle** and **upper**. On a Claude subscrip
 - **Keep the chat that owns a running wave open**, and start waves from a terminal, not a hidden process. An orphaned wave's shells open windows.
 - **The user's guard hooks go with every doer.** The launcher prints how many.
 - **Agents spend the user's plan**, on the login `CLAUDE_CONFIG_DIR` names. After a usage limit (exit 11), rerun only the unfinished ones. `--key-file` and `--per-key` limit how many doers work on one project at once. They have nothing to do with API keys.
-- **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the second run has confirmed. The agents inside do not use it.
+- **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the last confirm call of the run's final checking pass has returned. The agents inside do not use it.
 
 Before you start any agents, fill in this launch card and show it to the user.
 
@@ -65,15 +65,15 @@ The budget is the most one agent may spend. The cap is the most the whole run ma
 See [commands](commands.md) for every flag, output and exit code.
 
 1. **Pack.** Use [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) once for the batch. Its skill, in `skills/datasets-frontier-prefetch`, says how to build packets. Count first if the size or duplicate content matters. Reuse numbered packets when they already cover the question. Cut the work into units that make sense alone, with a packet per one-shot and a throwaway project copy per doer. Compute any lookup many agents need once, by script. Make each doer's copy a git worktree of one clone, so every doer shares one copy of the history. See [commands](commands.md#run-doers).
-2. **Write the prompt.** A bare agent cannot ask. Say what the material is, the steps, what a change must keep, and exactly what to hand back.
+2. **Write the prompt.** A bare agent cannot ask. Say what the material is, the steps, what a change must keep, and exactly what to hand back. Tell each worker to write one proposal file.
    End each reader packet with a line that restates the task, because a reader answers the last message in a packet of chat messages. Cap the answer's length in words and keep the packet small: a one-shot that runs out of budget is paid for and saves nothing.
    For a doer, also name the files it must not touch, and when it must stop and report `BLOCKED` instead of guessing. It stops when a file it needs is missing, the task clashes with what it must not touch, or it cannot check success. Ask for a report that gives status (done, partial or `BLOCKED`), files changed, each check it ran with its last line of output, each decision it took and why, and what is left. Then you check its claims instead of trusting them.
    If a guard hook needs a first step before any tool call (a read of the memory file, for example), start a doer's prompt with that step, as your own instruction. A doer does not obey a hook's message, and the launcher reports a doer whose every call was refused as failed. It does not add the step for you.
-3. **Fire** with `run_oneshot.py` for one-shots or `run_tool_worker.py` for doers. Give the model, `--jobs` from calibration and `--budget-usd`, the most one agent may spend. `run_oneshot.py` also takes `--cap-usd`, the most the whole batch may cost. `run_tool_worker.py` has no such flag: its ceiling is the budget times the workers plus one probe.
+3. **Fire** with `run_oneshot.py` for one-shots or `run_tool_worker.py` for doers. Give the model, `--jobs` from calibration and `--budget-usd`, the most one agent may spend. `run_oneshot.py` also takes `--cap-usd`, the most the whole batch may cost. `run_tool_worker.py` has no such flag: its ceiling is the budget times the number of workers, plus one probe, which you count as one more full budget.
 4. **Check every answer by script** where one can judge. Apply it in a copy and run the test. Take a doer's `.claude` folder out of its copy before the project's own check.
    For a checking wave, plant 1 false row in every packet and match each quote against the evidence only, never the claim. Measured 17 Dec 2026: 5 of 5 Sonnet and Opus checkers caught the plant. 3 of 4 Haiku at low effort did, and the one that missed quoted the claims back as evidence.
    Where no script can judge a row, pair each finder with a checker agent that confirms its rows. In one run Sonnet confirmers corrected many of the Sonnet finders' rows.
-   Have each worker write one proposal file. Apply the proposal files in one pass, so parallel writers do not overwrite each other.
+   Apply the proposal files in one pass, so parallel writers do not overwrite each other.
 
 For doers, add these prompt lines where they apply.
 

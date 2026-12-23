@@ -1,7 +1,5 @@
 import json
 
-import pytest
-
 import run_chain
 
 # name: (start, before, after, expected)
@@ -51,9 +49,11 @@ def test_f043_repeated_apply_and_line_endings(tmp_path, monkeypatch, capsys):
     fill(3, b"Note\n")
     apply("file changed since", "0 applied, 7 already applied, 0 not", b"Note\n")
     fill(0)
-    with monkeypatch.context() as m, pytest.raises(OSError):
+    with monkeypatch.context() as m:
         m.setattr(run_chain.Path, "write_bytes", torn)
-        chain.apply(target)
+        # No write lands, the report included: every edit is listed as not applied, and that is the exit code.
+        if chain.apply(target) != 1 or "0 applied, 7 not" not in capsys.readouterr().out:
+            faults.append("killed while writing: not reported as 7 not applied")
     check("killed while writing", 0)
     apply("target put back", "7 applied, 0 not")
     if (out / "final/APPLY.md").read_text(encoding="utf-8").count("# Applied to") != 4:

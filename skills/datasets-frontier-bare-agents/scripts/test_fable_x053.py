@@ -1,5 +1,7 @@
 import runpy
 import sys
+from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,10 +16,15 @@ TEXT = '''def check(m):
 
 def test_x053_spawn_child_does_not_rerun_check(tmp_path, monkeypatch):
     (tmp_path / "x053_work.py").write_text("def double(x):\n    return x * 2\n", encoding="utf-8")
-    # Assembled exactly as draft_check does for the function form.
-    script = workflow.LOADER.replace("@FILES@", ascii(["x053_work.py"])) + TEXT.strip() + workflow.CALL
-    path = tmp_path / "CHECK.draft.py"
-    path.write_text(script, encoding="utf-8")
+    # The draft is the file draft_check itself writes for the function form; only the paid call is replaced.
+    job = SimpleNamespace(output=tmp_path / "out", check_form="function", files=["x053_work.py"])
+    job.output.mkdir()
+    runner = workflow.Run(job, Decimal("1"))
+    monkeypatch.setattr(workflow, "snapshot", lambda job: ({}, ""))
+    monkeypatch.setattr(runner, "ask", lambda wave, payloads: {"draft": TEXT.strip()})
+    assert runner.draft_check()[0] == 0
+    assert runner.compiles, runner.warnings
+    path = job.output / "CHECK.draft.py"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)

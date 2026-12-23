@@ -18,6 +18,9 @@ def test_h048_python_option_values_are_not_the_script(tmp_path):
         for check in launches:
             # The check ran and failed with exit 1, so it is a normal failing baseline.
             assert not workflow.cannot_run(1, log, check), (tail, check)
+    # Exit 2 is also what Python gives for a script it cannot open, so the exit code must not decide this one.
+    log.write_bytes(CHILD)
+    assert not workflow.cannot_run(2, log, ["python.exe", "-X", "utf8", "check.py"])
     # The interpreter's own failure to open its script still counts, whatever options come first.
     log.write_bytes(OWN)
     assert workflow.cannot_run(2, log, ["python.exe", "-X", "utf8", "check.py"])

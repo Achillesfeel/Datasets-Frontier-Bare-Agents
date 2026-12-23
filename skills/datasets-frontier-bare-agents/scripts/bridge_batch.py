@@ -119,6 +119,22 @@ def shown(do, p, out):
     return [json.dumps(out, indent=1)]
 
 
+def busy(*printed):
+    """Whether the bridge said the holder is live but busy: it exits 3 for that too, and a busy holder is not gone."""
+    for text in printed:
+        for chunk in (text, *text.splitlines()):
+            try:
+                said = json.loads(chunk)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(said, dict) and said.get("busy") is True:
+                return True
+    return False
+
+
+BUSY = "the holder is live but busy; ask this one again, and do not start a second holder"
+
+
 def in_process(mod, index, do, p):
     said, err = io.StringIO(), io.StringIO()
     try:
@@ -130,6 +146,8 @@ def in_process(mod, index, do, p):
         why = (said.getvalue().strip() or " ".join(err.getvalue().split())[-300:]
                or (exc.code if isinstance(exc.code, str) else ""))
         if exc.code == 3:
+            if busy(said.getvalue(), err.getvalue()):
+                raise Refused(BUSY)
             raise NotLive(why)
         raise Refused(f"the holder refused: {' '.join(why.split())[:300]}")
     except (urllib.error.HTTPError, LookupError, AttributeError) as exc:
@@ -158,7 +176,13 @@ def by_process(bridge, index, do, p):
     # Usage errors and tracebacks go to standard error and end with the reason; one line cannot forge a part.
     why = text.strip()[:300] or " ".join(r.stderr.decode("utf-8", "replace").split())[-300:]
     if r.returncode == 3:
+        if busy(text, r.stderr.decode("utf-8", "replace")):
+            raise Refused(BUSY)
         raise NotLive(why)
+    if r.returncode == 2:
+        # bridge.py prints its usage on standard output for a verb or flag it lacks; only a reason comes first.
+        why = "it did not take this form of request and may be an older Prefetch: " + (
+            (text.strip().splitlines() or [""])[0][:300] or why)
     last = (r.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
     if r.returncode == 1 and re.match(r"(?:\w+\.)*(?:TimeoutError|timeout|Connection\w*Error|RemoteDisconnected|URLError)(?::|$)", last):
         raise NotLive(why)  # an older bridge.py ends this way when the holder is gone or hangs: the next request would too
@@ -192,14 +216,13 @@ def main(argv=None):
         return 2
     mod = load_bridge(a.bridge)
     token = secrets.token_hex(16)  # new each run, so a line inside an answer cannot pass for a header
-    parts = []
     for n, req in enumerate(reqs, 1):
         do = label(req)
         try:
             verb, p = payload(req)
             text = in_process(mod, a.index, verb, p) if mod else by_process(a.bridge, a.index, verb, p)
         except NotLive as exc:
-            print("\n".join(parts))
+            print(flush=True)
             why = " ".join(str(exc).split())[:300]  # the bridge's standard output may be many lines
             print(f"bridge_batch: the live index {a.index} is not live, at request {n}: {why}",
                   file=sys.stderr)
@@ -208,8 +231,8 @@ def main(argv=None):
             text = f"REFUSED: {' '.join(str(exc).split())}\n"
         except Exception as exc:  # anything else one request raised: that request is refused and the rest go on
             text = f"REFUSED: {' '.join(f'{type(exc).__name__}: {exc}'.split())[:300]}\n"
-        parts.append(f"## Request {n}: {do} [{token}]\n{text}")
-    print("\n".join(parts), end="")
+        # Printed as soon as it is had: a run stopped part-way keeps the answers it already has.
+        print(("\n" if n > 1 else "") + f"## Request {n}: {do} [{token}]\n{text}", end="", flush=True)
     return 0
 
 
