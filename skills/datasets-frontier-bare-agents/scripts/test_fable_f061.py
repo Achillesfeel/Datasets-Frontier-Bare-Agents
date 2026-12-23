@@ -57,6 +57,10 @@ def test_f061_trees_are_hashed_side_by_side_in_blocks(tmp_path, monkeypatch):
     interrupting.set()
     monkeypatch.setattr(tw.concurrent.futures, "wait", interrupted_wait)
     monkeypatch.setattr(tw, "kill_all_trees", released.set)   # called once the threads were told to stop
+    before = set(threading.enumerate())
     with pytest.raises(KeyboardInterrupt):
         tw.discover_hidden([], folders, ["kept"], 4)
+    # A hashing thread the interrupt left running is waited for, so the blocks it goes on to hash are counted.
+    for thread in set(threading.enumerate()) - before:
+        thread.join(30)
     assert sum(sizes) <= 4 * (block + 5), "hashing went on after the interrupt"

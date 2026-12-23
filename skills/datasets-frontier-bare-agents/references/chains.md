@@ -59,8 +59,8 @@ python -I -B scripts/run_chain.py run "JOB/chain.json" --cap-usd 2.20
 ```
 
 - Check that readers and writers show `1/1 answered`.
-- Reviewers (`w3`) and deciders (`w4`) show `1/1 answered` only when the writers produce an edit. With no edit they start no agent and say why.
-- Read `final/A-FINAL.md` and `final/A-edits.json`. Entries under `dropped` will not be applied.
+- Reviewers (`w3`) and deciders (`w4`) show `1/1 answered` only when the writers produce an edit. With no edit they start no agent and say why. In that case skip step 3, report the writers' notes from `final/A-FINAL.md`, and ask before a new paid run.
+- Read `final/A-FINAL.md` and `final/A-edits.json`. Entries under `dropped` will not be applied. Show every kept edit and every `dropped` entry when you ask for the edit approval in step 3.
 
 **3. Apply after separate edit approval**
 
@@ -136,7 +136,6 @@ Measured once: a chain reviewed skill pages in three workflows, five slices each
 
 - All 78 picks that came back were confirmed on their line, and every one of the 54 agents answered.
 - The deciders kept 60 edits. When applied, 52 fitted the files. For 8, the `before` text was no longer there exactly once.
-- The cheap tier is where the breadth goes, and it costs least. The script checks between tiers are what make a cheap reader safe to use.
 
 ## Validate picks through a live bridge
 
@@ -165,7 +164,7 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 | Exit | Meaning |
 |---|---|
 | 0 | Command completed |
-| 1 | `apply` skipped one or more edits |
+| 1 | `apply` skipped one or more edits and the target is partly edited. List each `NOT APPLIED` line of the newest report in `final/APPLY.md`, which comes first, report them with their reasons and stop. Leave them to the user |
 | 2 | Invalid input, changed data or missing prerequisite |
 | 3 | Over the cap, no agents started |
 | 4 | Launcher failed, no answers succeeded or decisions were incomplete |
@@ -175,14 +174,15 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 - Exit 0 does not prove that every agent answered. A later `run w2` that resumes after an exit 6 exits 0, and the failure markers stay in its packets. Check those packets for failed agents before `apply`.
 - Read `STOPPED.md` and the stage's `launch.log`. The chain does not retry stages itself.
 - Reconcile any `in_flight` entry in `progress.json` with `spend.jsonl` before retrying.
-- Check that the remaining approval covers the retry, then rerun the failed stage and everything after it.
+- After exit 4, 5 or 6, report the failed agents and ask whether to retry. Remaining approval is the approved ceiling minus the spend in `spend.jsonl`, with unknown agents counted as in [Control cost](#control-cost). Retry only when that covers the ceiling `dry` prints for the failed stage, then rerun that stage and everything after it.
+- Apply an exit 6 result only when the user accepts the gaps named in `final/SUMMARY.md`.
 
 ```sh
 python -I -B scripts/run_chain.py run "JOB/chain.json" w3 --cap-usd 1.70
 ```
 
 - Restart from `w1` if sources, rules, workflows or `editable` change.
-- Do not repeat `apply` on the same target. Some edits could apply twice. Use a fresh copy.
+- A repeated `apply` on the same target leaves alone the edits recorded in `final/applied.json` and reports them as `already in`. Use a fresh copy if `final/applied.json` is lost or the target was edited by hand since the last `apply`, and after a new `run`, which archives `final/` and that record with it.
 
 ## Keep old results separate
 

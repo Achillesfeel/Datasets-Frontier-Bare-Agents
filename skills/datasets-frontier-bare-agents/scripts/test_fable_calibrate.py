@@ -45,8 +45,10 @@ def test_f015_probe_stays_under_the_windows_handle_limit(monkeypatch):
     started = []
 
     class FakePool:
-        def __init__(self, workers):
+        def __init__(self, workers, initializer=None, initargs=()):
             self.workers = workers
+            if initializer:
+                initializer(*initargs)
             started.append(workers)
 
         def __enter__(self):
@@ -59,7 +61,7 @@ def test_f015_probe_stays_under_the_windows_handle_limit(monkeypatch):
             assert len(items) == self.workers
             return [func(item) for item in items]
 
-    monkeypatch.setattr(cal, "mp", SimpleNamespace(Pool=FakePool))
+    monkeypatch.setattr(cal, "mp", SimpleNamespace(Pool=FakePool, Barrier=lambda parties: SimpleNamespace(wait=lambda timeout=None: 0)))
     monkeypatch.setattr(cal, "_spin", lambda seconds: 100)
 
     # Replace the module's own reference, so the real os.name stays as it is for pytest and pathlib.

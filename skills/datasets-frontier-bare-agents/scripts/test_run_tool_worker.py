@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import threading
+import types
 from pathlib import Path
 
 import pytest
@@ -85,15 +86,27 @@ def _base(tmp_path, n=1):
             "--tools", "Bash", "--budget-usd", "1", "--jobs", "2"]
 
 
+def _no_start(monkeypatch):
+    """A refusal that stopped refusing fails here, on an assertion, instead of starting a probe or a worker."""
+    def started(*a, **k):
+        raise AssertionError("the launcher went on to start claude")
+
+    monkeypatch.setattr(tw, "probe", started)
+    monkeypatch.setattr(tw, "run_tree", started)
+
+
 def test_budget_and_model_are_required(monkeypatch, capsys, tmp_path):
+    _no_start(monkeypatch)
     base = _base(tmp_path)
     no_budget = [x for i, x in enumerate(base) if x != "--budget-usd" and base[i - 1] != "--budget-usd"]
-    assert _main(monkeypatch, capsys, *no_budget)[0] == 2
+    code, err = _main(monkeypatch, capsys, *no_budget)
+    assert code == 2 and "arguments are required: --budget-usd" in err   # exit 2 alone is any usage error
     code, err = _main(monkeypatch, capsys, *[("gpt-4" if x == "sonnet" else x) for x in base])
     assert code == 2 and "choose a worker model" in err
 
 
 def test_many_folders_need_a_confirmed_count(monkeypatch, capsys, tmp_path):
+    _no_start(monkeypatch)
     code, err = _main(monkeypatch, capsys, *_base(tmp_path, 11))
     assert code == 5 and "--confirm-count 11" in err
 
@@ -112,7 +125,8 @@ def test_runs_each_folder_and_fills_the_template(monkeypatch, capsys, tmp_path):
     out = tmp_path / "o.jsonl"
     code, err = _main(monkeypatch, capsys, *_base(tmp_path, 2), "--out", str(out))
     assert code == 0 and len(seen) == 2
-    assert all(name in prompt and "{DIR}" not in prompt for prompt, name in seen)
+    # The whole prompt: the folder's name is also the end of its path, so "name in prompt" holds with {NAME} unfilled.
+    assert sorted(seen) == [(f"Work in {(tmp_path / n).resolve()} ({n})", n) for n in ("w0", "w1")]
     rows = [json.loads(l) for l in out.read_text().splitlines()]
     assert all(r["ok"] and r["report"] == "VERDICT: WORKS" for r in rows)
     assert (tmp_path / "w0" / "result.json").is_file()
@@ -173,20 +187,41 @@ def test_without_skill_no_skill_is_named(monkeypatch, capsys, tmp_path):
 
 
 def _pulse_run(monkeypatch, capsys, tmp_path, *extra, hold="w0"):
-    """Two workers, one after the other; one is held until a pulse was printed (or one second passed)."""
-    beat, real_print = threading.Event(), print
+    """Two workers, one after the other, on a pulse clock the test owns: (the pulse lines, the waits the pulse asked for).
+
+    The clock ticks once, and only while the held worker runs; that worker ends when a pulse line names it. No
+    wall-clock interval races the worker threads, so a loaded machine changes nothing. hold=None holds no worker."""
+    beat, running, real_print, waits = threading.Event(), threading.Event(), print, []
 
     def spy(*args, **kw):
         real_print(*args, **kw)
-        if args and "still running" in str(args[0]):
+        if args and f"still running: {hold} " in str(args[0]):   # a line that names another worker frees nobody
             beat.set()
 
+    class Clock(threading.Event):
+        """The launcher's pulse timer: its wait with a time is one pulse interval."""
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
+            waits.append(timeout)
+            if len(waits) > 1:
+                return super().wait()   # after the one tick: only the end of the wave
+            while not running.wait(0.01):
+                if self.is_set():
+                    return True
+            return self.is_set()
+
+    # Only the launcher's own view of threading: bare.py and the test keep the real Event.
+    clocked = types.SimpleNamespace(**{k: getattr(threading, k) for k in dir(threading) if not k.startswith("__")})
+    clocked.Event = Clock
+    monkeypatch.setattr(tw, "threading", clocked)
     monkeypatch.setattr(tw, "print", spy, raising=False)
     monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0})
 
     def held(cmd, folder, *a):
         if folder.name == hold:
-            beat.wait(1)
+            running.set()
+            beat.wait(10)   # never reached with a working pulse: only keeps a broken one from hanging the test
         return {"ok": True, "cost_usd": 0.5, "turns": 1}
 
     monkeypatch.setattr(tw, "run_one", held)
@@ -194,22 +229,24 @@ def _pulse_run(monkeypatch, capsys, tmp_path, *extra, hold="w0"):
     base[base.index("--jobs") + 1] = "1"
     code, err = _main(monkeypatch, capsys, *base, *extra)
     assert code == 0, err
-    return [line for line in err.splitlines() if "still running" in line]
+    return [line for line in err.splitlines() if "still running" in line], waits
 
 
 def test_reveals_bug_a_long_run_gives_no_pulse(monkeypatch, capsys, tmp_path):
-    lines = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0.05")
-    assert lines and lines[0].startswith("run_tool_worker: still running: w0 0m")
-    assert lines[0].endswith("; 0 of 2 finished, $0.00 so far")
+    lines, waits = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0.05")
+    assert lines == ["run_tool_worker: still running: w0 0m; 0 of 2 finished, $0.00 so far"]
+    assert waits[0] == 0.05
 
 
 def test_the_pulse_drops_a_finished_worker_and_counts_it(monkeypatch, capsys, tmp_path):
-    lines = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0.05", hold="w1")
-    assert lines and lines[-1] == "run_tool_worker: still running: w1 0m; 1 of 2 finished, $0.50 so far"
+    lines, _ = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0.05", hold="w1")
+    assert lines == ["run_tool_worker: still running: w1 0m; 1 of 2 finished, $0.50 so far"]
 
 
 def test_pulse_seconds_0_turns_the_pulse_off(monkeypatch, capsys, tmp_path):
-    assert _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0") == []
+    # Not silence over a held second: a 0 read as some long default interval is silent that long too.
+    lines, waits = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0", hold=None)
+    assert waits == [] and lines == []
 
 
 def test_a_negative_pulse_is_refused(monkeypatch, capsys, tmp_path):

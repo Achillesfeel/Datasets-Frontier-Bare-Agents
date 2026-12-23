@@ -16,6 +16,9 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 CHAIN = HERE / "run_chain.py"
+# A name after author or owner in the forms Python files use: __author__ = "Name", author: 'Name', # Author: Name.
+# Only the keyword ignores case; the name must still start with a capital, so prose such as "the owner: any" passes.
+PERSON = re.compile(r"""(?i:author|owner)_*\s*[:=]\s*["']?[A-Z][a-z]+""")
 
 # The stub launcher: takes run_oneshot.py's flags, logs them, and writes one answer for each packet.
 STUB = r'''
@@ -111,7 +114,9 @@ def launches(job):
 
 
 def test_help_has_two_examples():
-    r = subprocess.run(check=False, args=[sys.executable, str(CHAIN), "--help"], capture_output=True, text=True, timeout=60)
+    # UTF-8 both ways, as in run(): a help character outside the Windows code page must not decide this test
+    r = subprocess.run(check=False, args=[sys.executable, str(CHAIN), "--help"], capture_output=True, text=True,
+                       encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, timeout=60)
     assert r.returncode == 0
     assert len(re.findall(r"(?m)^\s+python run_chain\.py ", r.stdout)) >= 2
 
@@ -283,7 +288,8 @@ def test_partial_deciders_leave_no_publication_even_when_failed_text_looks_valid
     stub = STUB.replace('"ok": True', '"ok": p.stem != "B"') + '\nif stage=="w4": sys.exit(10)\n'
     (job / "stub_launcher.py").write_text(stub)
     rc, text = run(job, "run")
-    assert rc == 4 and "B" in text, text
+    # the whole line: one capital B is in every packet name and path
+    assert rc == 4 and re.search(r"(?m)^run_chain: incomplete deciders: B$", text), text
     assert not list((job / "out/final").glob("*-edits.json"))
     assert run(job, "apply", "--target", str(job / "target"))[0] != 0
     assert (job / "target/pages/a.md").read_text() == PAGE
@@ -365,8 +371,15 @@ if stage == "w4":
 @pytest.mark.parametrize("changed", ["source/pages/a.md", "out/src/pages/a.md", "out/w2/edits.json", "RULES.md"])
 def test_stale_source_or_prerequisite_stops_before_paid_resume(job, changed):
     assert run(job, "run")[0] == 0
-    (job / changed).write_text("changed")
-    assert run(job, "run", "w3")[0] != 0
+    if changed.endswith(".json"):   # still what w3 can read, so only the staleness check can refuse it, never the parser
+        edits = json.loads((job / changed).read_text(encoding="utf-8"))
+        edits["A1"]["notes"].append("changed")
+        (job / changed).write_text(json.dumps(edits), encoding="utf-8")
+    else:
+        (job / changed).write_text("changed")
+    rc, text = run(job, "run", "w3")
+    want = "incomplete or changed w2" if changed.endswith(".json") else "source, snapshot or rules changed"
+    assert rc == 2 and "run_chain: " + want in text, text
     assert len(launches(job)) == 4
 
 
@@ -380,9 +393,10 @@ def test_overhead_is_explicit_and_built_in_probe_cannot_be_waived(job):
     assert rc == 2
     cmd = [sys.executable, str(CHAIN), "dry", str(job / "chain.json"),
            "--launcher", str(HERE / "run_oneshot.py")]
-    dry = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    utf8 = {"encoding": "utf-8", "env": {**os.environ, "PYTHONUTF8": "1"}}
+    dry = subprocess.run(cmd, capture_output=True, text=True, check=True, **utf8)
     assert "4 probes" in dry.stdout and "0.80 dollars" in dry.stdout
-    assert subprocess.run(cmd + ["--launcher-overhead-usd", "0"], capture_output=True).returncode == 2
+    assert subprocess.run(cmd + ["--launcher-overhead-usd", "0"], capture_output=True, **utf8).returncode == 2
 
 
 def test_missing_receipts_and_costs_stay_unknown(job):
@@ -505,7 +519,9 @@ def test_a_failed_writer_is_a_note_not_a_clean_slice(job):
     assert "the writer for slice B1 failed" in (job / "out/final/B-FINAL.md").read_text()
 
 
-def test_no_person_or_home_path_in_the_script():
-    text = CHAIN.read_text(encoding="utf-8")
+@pytest.mark.parametrize("script", [CHAIN, HERE / "run_oneshot.py"], ids=lambda p: p.name)
+def test_no_person_or_home_path_in_the_script(script):
+    # Both files: the chain starts run_oneshot.py as its launcher, so that one ships with it.
+    text = script.read_text(encoding="utf-8")
     assert not re.search(r"[A-Za-z]:[/\\]Users|/home/|/Users/", text)
-    assert not re.search(r"(?:author|owner)\s*[:=]\s*[A-Z][a-z]+", text)
+    assert not PERSON.search(text)

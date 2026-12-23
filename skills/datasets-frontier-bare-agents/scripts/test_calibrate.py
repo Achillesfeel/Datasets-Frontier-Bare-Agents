@@ -62,10 +62,19 @@ def test_volume_prints_one_number(monkeypatch, capsys):
 
 def test_full_reading_is_json_with_the_three_settings(monkeypatch, capsys):
     monkeypatch.setattr(cal, "probe", lambda cores: {"speed_up_with_all_cores": 8.0, "share_kept_per_core": 0.5})
+    # A fixed machine, so this PC's processors, memory and power state decide nothing here.
+    monkeypatch.setattr(cal.os, "cpu_count", lambda: 16)
+    monkeypatch.delattr(cal.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(cal, "memory_mb", lambda: (16_000, 14_000))
+    monkeypatch.setattr(cal, "group_limits", lambda: (None, None))
+    monkeypatch.setattr(cal, "power", lambda: {"on_mains": True, "battery_saver": False})
     assert cal.main([]) == 0
     got = json.loads(capsys.readouterr().out)
-    assert set(got["agents_at_once"]) == set(got["no_tools_at_once"]) == {"low", "middle", "upper"}
-    assert got["machine"]["logical_processors"] >= 1 and "usage limit" in got["notes"][-1]
+    assert got["agents_at_once"] == {"low": 5, "middle": 10, "upper": 16}
+    assert got["no_tools_at_once"] == {"low": 6, "middle": 16, "upper": 20}
+    assert got["machine"] == {"logical_processors": 16, "memory_mb": 16_000, "memory_free_mb": 14_000,
+                              "on_mains": True, "battery_saver": False}
+    assert "usage limit" in got["notes"][-1]
 
 
 def write_signal(root, name, value):

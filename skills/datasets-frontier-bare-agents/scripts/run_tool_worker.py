@@ -85,8 +85,11 @@ def guard_hooks(settings_path: Path | None = None) -> list:
 def ancestor_excludes(folders: list[Path]) -> list[str]:
     """Exact ancestor paths, computed without opening or inspecting any instruction files."""
     names = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
-    parents = {parent for folder in folders for parent in folder.parents}
-    return sorted((parent / name).as_posix() for parent in parents for name in names)
+    roots = {Path(folder).resolve() for folder in folders}   # a relative path's parents stop at "."
+    parents = {parent for root in roots for parent in root.parents}
+    paths = {parent / name for parent in parents for name in names}
+    # A worker folder above another one keeps its own instructions, as in parent_memory_files.
+    return sorted(path.as_posix() for path in paths if not roots.intersection(path.parents))
 
 
 def parent_memory_files(folders: list[Path]) -> list[str]:
@@ -108,8 +111,12 @@ def write_guard_settings(hooks: list, excludes: list[str] | None = None) -> Path
     if not settings:
         return None
     fd, name = tempfile.mkstemp(prefix="bare-agents-guards-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(settings, f)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(settings, f)
+    except BaseException:   # it holds the user's hook commands: a cut-off copy is not left behind
+        _remove(name)
+        raise
     return Path(name)
 
 
@@ -323,17 +330,53 @@ def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: 
     return [lists[key] for key in keys]
 
 
+def _remove(path) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def replace_text(path: Path, text: str, errors: str | None = None) -> None:
+    """Write text to a new file beside path, then move it into place: a write that fails or is interrupted leaves
+    the file that was there whole. The new file is never opened through a link. Raises OSError."""
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors=errors) as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.name != "nt":   # mkstemp makes it the owner's alone: keep the file's mode, or give a new one the usual
+            mask = os.umask(0)
+            os.umask(mask)
+            os.chmod(name, stat.S_IMODE(path.stat().st_mode) if path.is_file() and not path.is_symlink() else 0o666 & ~mask)
+        os.replace(name, path)
+    except BaseException:
+        _remove(name)
+        raise
+
+
+def read_settings(path: Path):
+    """A folder's settings.json parsed; a file that cannot be read or parsed raises ValueError naming it."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:   # UnicodeDecodeError and JSONDecodeError are ValueErrors without the path
+        raise ValueError(f"{path}: not readable as JSON ({exc})") from exc
+
+
 def unhide_skills(folder: Path, keep: list[str]) -> None:
     """Clear the "off" an earlier run left on a kept skill, keeping every other setting and override."""
     path = folder / ".claude" / "settings.json"
     if not path.exists():
         return
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
-    overrides = data.get("skillOverrides") if isinstance(data, dict) else None
+    data = read_settings(path)
+    if not isinstance(data, dict):   # as hide_skills, and before discovery is paid for
+        raise ValueError(f"{path}: not a JSON object")
+    overrides = data.get("skillOverrides")
     if not isinstance(overrides, dict) or not any(overrides.get(k) == "off" for k in keep):
         return
     data["skillOverrides"] = {n: v for n, v in overrides.items() if n not in keep or v != "off"}
-    path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
+    replace_text(path, json.dumps(data, indent=2) + chr(10))
 
 
 def hide_skills(folder: Path, names: list[str]) -> None:
@@ -341,7 +384,7 @@ def hide_skills(folder: Path, names: list[str]) -> None:
     path = folder / ".claude" / "settings.json"
     data = {}
     if path.exists():
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = read_settings(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path}: not a JSON object")
     overrides = data.get("skillOverrides") or {}
@@ -351,7 +394,7 @@ def hide_skills(folder: Path, names: list[str]) -> None:
     overrides.update({n: "off" for n in names})
     data["skillOverrides"] = overrides
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
+    replace_text(path, json.dumps(data, indent=2) + chr(10))
 
 
 def folder_key(folder: Path, name: str) -> str:
@@ -558,6 +601,7 @@ def worker_result(stdout: str, work: Path | None = None) -> tuple[dict, dict]:
         elif denials and not calls:   # only the final result: each turn but the last is taken as one tool call
             turns = outer.get("num_turns")
             worked = max(0, (int(turns) if _number(turns) else 0) - 1 - count)
+            total = worked + count
             recovered = worked > 0
             note = "; inferred from the turn count, " + ("transcript held no tool result" if path else "no transcript found")
             info["refusals_inferred"] = True
@@ -601,10 +645,10 @@ def save_files(folder: Path, files: dict[str, str], before: dict | None = None) 
                 n += 1
                 aside = folder / f"worker-{n}-{name}"
             os.rename(path, aside)
-        elif mark:
-            os.unlink(path)   # removes a link, not what it points to; a real folder raises
-        with open(path, "x", encoding="utf-8", errors="replace") as f:   # "x" never opens an existing path or link
-            f.write(text)
+        elif mark and _is_link(path):
+            os.unlink(path)   # removes a link, not what it points to
+        # An earlier run's file stays until the new one is whole; a real folder under that name raises.
+        replace_text(path, text, errors="replace")
         if aside:
             try:
                 print(f"run_tool_worker: {folder.name}: the worker's own {name} was kept as {aside.name}", file=sys.stderr)
@@ -633,11 +677,49 @@ def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: 
     error = f"timed out after {timeout}s"
     try:   # the text may hold half an emoji (a lone surrogate), and the worker may have removed its own folder
         save_files(folder, {"result.json": json.dumps(saved | info, ensure_ascii=False), "stderr.txt": stderr}, before)
+        drop_aside(folder)
     except OSError as write_error:
         error += f"; could not write its result files: {write_error}"
     row.update(info, partial_text=partial, session_id=session, stop="timed_out",
                limit_hit=bare.limit_hit(stderr, stdout), error=error)
     return row
+
+
+def set_aside(folder: Path, moved: dict) -> None:
+    """Move an earlier run's result files to prev-<name> before a worker starts, so a launcher stopped mid-run
+    leaves no file that reads as this run's. What was moved is added to moved; raises OSError."""
+    for name in ("result.json", "stderr.txt"):
+        path = folder / name
+        if file_mark(path) and (_is_link(path) or not path.is_dir()):   # a real folder is left for save_files to refuse
+            os.replace(path, folder / f"prev-{name}")
+            moved[name] = folder / f"prev-{name}"
+
+
+def put_back(folder: Path, moved: dict) -> None:
+    """The worker never started: its folder keeps the earlier answer under its own name."""
+    for name, aside in moved.items():
+        try:
+            os.replace(aside, folder / name)
+        except OSError:
+            pass
+
+
+def drop_aside(folder: Path) -> None:
+    """This run's files are written: an earlier run's, set aside by this run or by one that was stopped, are removed."""
+    for name in ("result.json", "stderr.txt"):
+        if file_mark(folder / name):
+            _remove(folder / f"prev-{name}")
+
+
+def was_started(exc: OSError) -> bool:
+    """True only when a worker process existed: a frame the error passed through holds a tree with its process.
+    Anything else (no folder, no program, no free handle for the pipes) is a worker that never ran."""
+    tb = exc.__traceback__
+    while tb:
+        if any(isinstance(v, WorkerTree) and hasattr(v, "proc") for v in tb.tb_frame.f_locals.values()):
+            return True
+        tb = tb.tb_next
+    return False
 
 
 def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
@@ -646,12 +728,23 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
            **receipt({}, [])}
     if not prompt.strip():
         return row | {"error": "not sent: empty prompt", "cost_usd": 0, "cost_known": True}
-    try:
+    moved: dict = {}
+    try:   # nothing is started yet: a folder that cannot be prepared keeps its earlier answer
+        set_aside(folder, moved)
         before = folder_marks(folder)
+    except OSError as exc:
+        put_back(folder, moved)
+        return row | {"error": f"not sent: the folder could not be made ready for a new result: {exc}",
+                      "cost_usd": 0, "cost_known": True}
+    try:
         proc = run_tree(cmd, input=prompt, cwd=folder, env=worker_env(), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         return timed_out(row, folder, exc, timeout, before)
     except OSError as exc:   # the folder was removed while it waited: one failed row, the other workers go on
+        if was_started(exc):
+            # It ran and may have spent: a total that sums the rows must not count this one as free.
+            return row | {"error": f"the worker failed while it ran: {exc}", "cost_usd": None, "cost_known": False}
+        put_back(folder, moved)
         return row | {"error": f"could not start the worker: {exc}", "cost_usd": 0, "cost_known": True}
     outer, info = worker_result(proc.stdout, folder)
     refusal = info.pop("refusal_error", None)
@@ -660,6 +753,8 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
         save_files(folder, {"result.json": json.dumps(outer | info, ensure_ascii=False), "stderr.txt": proc.stderr}, before)
     except OSError as write_error:
         unwritten = f"could not write its result files: {write_error}"
+    else:
+        drop_aside(folder)
     row.update(info, turns=outer.get("num_turns"), report=outer.get("result"),
                stop=outer.get("stop_reason") or outer.get("subtype"))
     # Where the report's one JSON object is (whole, fence, embedded or None). Informs only: ok is not changed.
@@ -758,6 +853,8 @@ def main() -> int:
     if len({fold(s.name) for s in sources}) != len(sources):   # they would be copied into one folder
         ap.error("different --skill folders cannot share a name")
     named = list(dict.fromkeys(s.resolve().name for s in a.skill))
+    if not all(named):   # D:\ has no name: its copy would replace .claude/skills itself
+        ap.error("--skill cannot be a drive or share root")
     keep = named   # --skill: only the skills given are kept
     a.max_overhead_tokens = MAX_OVERHEAD_SKILLS if a.skills == "on" else MAX_OVERHEAD
     folders = [d.resolve() for d in a.dirs]
@@ -816,20 +913,28 @@ def main() -> int:
         return 5
     hooks = guard_hooks()
     excludes = parent_memory_files(folders) if a.skills == "on" else None
-    guards = write_worker_settings(hooks, excludes)
-    cmd = worker_cmd(a.model, tools, a.skills == "on", a.budget_usd, a.max_turns, a.effort, guards, named)
-    if cmd[0] == "claude":
-        cmd[0] = executable
-    print(f"run_tool_worker: plan: {len(folders)} worker(s), model {a.model}"
-          f"{', effort ' + a.effort if a.effort else ''}, tools {','.join(tools)}, skills {a.skills}, "
-          f"{min(a.jobs, len(folders))} at a time, up to ${a.budget_usd:g} each plus one probe "
-          f"(${a.budget_usd * (1 + len(folders)):g} in all, apart from any skill discovery)",
-          file=sys.stderr)
-    print(f"run_tool_worker: guards: {len(hooks)} PreToolUse hook group(s) from the user's settings apply to every worker"
-          if hooks else "run_tool_worker: guards: no PreToolUse hooks in the user's settings, so none apply", file=sys.stderr)
-    if excludes is not None:
-        print(f"run_tool_worker: {len(excludes)} parent memory file(s) left out of every worker", file=sys.stderr)
-    try:
+    guards = None
+    try:   # from the write on: the file holds the user's hook commands and is removed however the launch ends
+        try:
+            guards = write_worker_settings(hooks, excludes)
+        except OSError as exc:
+            print(f"run_tool_worker: no worker started: cannot write the workers' settings file: {exc}", file=sys.stderr)
+            return 5
+        if hooks and not guards:   # never say the guards apply when no file carries them
+            print("run_tool_worker: no worker started: the guard hooks were not written to a settings file", file=sys.stderr)
+            return 5
+        cmd = worker_cmd(a.model, tools, a.skills == "on", a.budget_usd, a.max_turns, a.effort, guards, named)
+        if cmd[0] == "claude":
+            cmd[0] = executable
+        print(f"run_tool_worker: plan: {len(folders)} worker(s), model {a.model}"
+              f"{', effort ' + a.effort if a.effort else ''}, tools {','.join(tools)}, skills {a.skills}, "
+              f"{min(a.jobs, len(folders))} at a time, up to ${a.budget_usd:g} each plus one probe "
+              f"(${a.budget_usd * (1 + len(folders)):g} in all, apart from any skill discovery)",
+              file=sys.stderr)
+        print(f"run_tool_worker: guards: {len(hooks)} PreToolUse hook group(s) from the user's settings apply to every worker"
+              if hooks else "run_tool_worker: guards: no PreToolUse hooks in the user's settings, so none apply", file=sys.stderr)
+        if excludes is not None:
+            print(f"run_tool_worker: {len(excludes)} parent memory file(s) left out of every worker", file=sys.stderr)
         return run_all(a, cmd, folders, keep, template)
     finally:
         if guards:
@@ -879,7 +984,14 @@ def fresh_skill_folder(folder: Path, name: str) -> Path:
         except OSError:
             os.rmdir(dest)   # a junction on a Python whose unlink does not remove one
     elif dest.is_dir():
-        shutil.rmtree(dest)
+        def writable(func, path, _exc):   # Windows refuses to delete a read-only file, such as a copied .git object
+            if os.name != "nt" or func not in (os.unlink, os.rmdir):
+                raise   # not a removal, or not Windows, where chmod follows a link: the OSError goes to the caller as it is
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        shutil.rmtree(dest, **({"onexc": writable} if sys.version_info >= (3, 12) else {"onerror": writable}))
+    elif os.path.lexists(dest):
+        os.unlink(dest)   # a plain file, such as half an earlier copy
     return dest
 
 

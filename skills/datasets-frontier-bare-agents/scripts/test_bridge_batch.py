@@ -38,7 +38,7 @@ def holder(tmp_path):
 def bridges(tmp_path):
     fake = tmp_path / "bridge.py"
     fake.write_text(FAKE_BRIDGE, encoding="utf-8")
-    return [fake] + ([REAL_BRIDGE] if REAL_BRIDGE.is_file() else [])
+    return [fake]
 
 
 def batch(tmp_path, bridge, requests, live=None):
@@ -56,22 +56,25 @@ def sections(out):
     return [p.split("\n", 1)[1] if "\n" in p else "" for p in parts]
 
 
-def test_one_run_answers_every_request_in_order(tmp_path, holder):
-    for bridge in bridges(tmp_path):
-        holder.asked.clear()
-        code, out, err = batch(tmp_path, bridge, REQUESTS)
-        assert code == 0, out + err
-        s = sections(out)
-        assert len(s) == len(REQUESTS)
-        assert s[0].startswith("CONFIRMED")
-        assert s[1].startswith("NOT CONFIRMED")
-        assert "Ask the user before you start because tokens cost money." in s[2]
-        assert "pages/b.md:1" in s[3]
-        assert s[4].startswith("REFUSED") and "delete" in s[4]
-        assert s[5].startswith("REFUSED")
-        assert s[6].startswith("REFUSED") and "quote" in s[6]
-        # only the five well-formed requests reach the holder; the bad ones are refused before
-        assert len(holder.asked) == 5
+# The real bridge lives in a sibling checkout. Without it that pass is skipped in the report, not left out unseen.
+@pytest.mark.parametrize("which", ["fake", "prefetch"])
+def test_one_run_answers_every_request_in_order(tmp_path, holder, which):
+    if which == "prefetch" and not REAL_BRIDGE.is_file():
+        pytest.skip(f"no prefetch bridge at {REAL_BRIDGE}")
+    bridge = REAL_BRIDGE if which == "prefetch" else bridges(tmp_path)[0]
+    code, out, err = batch(tmp_path, bridge, REQUESTS)
+    assert code == 0, out + err
+    s = sections(out)
+    assert len(s) == len(REQUESTS)
+    assert s[0].startswith("CONFIRMED")
+    assert s[1].startswith("NOT CONFIRMED")
+    assert "Ask the user before you start because tokens cost money." in s[2]
+    assert "pages/b.md:1" in s[3]
+    assert s[4].startswith("REFUSED") and "delete" in s[4]
+    assert s[5].startswith("REFUSED")
+    assert s[6].startswith("REFUSED") and "quote" in s[6]
+    # only the five well-formed requests reach the holder; the bad ones are refused before
+    assert len(holder.asked) == 5
 
 
 def test_no_bridge_process_is_started_when_the_bridge_can_be_loaded(tmp_path, holder):
@@ -115,5 +118,6 @@ def test_bad_json_is_exit_2(tmp_path, holder):
 def test_status_refresh_and_stop_are_not_batched(tmp_path, holder):
     code, out, err = batch(tmp_path, bridges(tmp_path)[0], [{"do": "refresh"}, {"do": "stop"}, {"do": "status"}])
     assert code == 0, out + err
+    assert len(sections(out)) == 3       # all() over no parts at all would pass
     assert all(s.startswith("REFUSED") for s in sections(out))
     assert holder.asked == []

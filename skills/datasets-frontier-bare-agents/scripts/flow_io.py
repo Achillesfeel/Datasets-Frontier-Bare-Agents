@@ -9,9 +9,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -22,7 +24,22 @@ def require(test, message):
 
 def put(path: Path, text: str):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.encode("utf-8"))
+    # Write beside the target, then move over it, so a failed or interrupted write keeps the earlier content whole.
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    try:
+        temp.write_bytes(text.encode("utf-8"))
+        for wait in (0.05, 0.1, 0.2, 0.4, None):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                # On Windows a reader or another run can hold the target open for a moment. Wait it out, briefly.
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def dump(path: Path, obj):
@@ -141,6 +158,9 @@ def apply_lines(originals, editable, reply):
         require(isinstance(name, str) and name in editable, "edit outside editable paths")
         require(type(line) is int and (name, line) not in seen, "invalid or duplicate line")
         require(isinstance(text, str) and not re.search(r"[\x00\r]", text), "invalid replacement text")
+        # The packer refuses other control characters in a source file, so a fix may keep one its file has, not add one.
+        odd = set(re.findall(r"[\x01-\x08\x0b-\x1f\x7f]", text))
+        require(all(char.encode() in originals[name] for char in odd), "invalid replacement text")
         seen.add((name, line))
         if name not in changed:
             # Lines end only at LF, as in the packet and in patch(); str.splitlines breaks at form feed and others.
@@ -246,16 +266,20 @@ def stop_tree(process, tree):
     """Stop a timed-out check and the processes it started. One that cut its tie to the check, as a daemon does, can survive."""
     if tree and _kernel32().TerminateJobObject(tree, 1):
         return
-    if os.name == "posix":
-        found, level = [], [process.pid]
+    found = []
+    try:
+        # One already collected has given its id back: it may be another program's by now.
+        level = [process.pid] if os.name == "posix" and process.returncode is None else []
         while level:  # Freeze each level before listing its children, so none can fork unseen.
+            found += level
             for pid in level:
                 send(pid, signal.SIGSTOP)
-            found += level
             level = [pid for pid, parent in parents().items() if parent in level and pid not in found]
+    finally:
+        # Also after a second Ctrl-C or a failed listing: a frozen process holds its files and ports until killed.
         for pid in found:
             send(pid, signal.SIGKILL)
-    process.kill()
+        process.kill()
 
 
 def build(job, name, candidate, witness=None):
@@ -281,33 +305,45 @@ def build(job, name, candidate, witness=None):
     # Toolchains such as go and npm need these to find the user's profile and caches.
     keep |= {"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "XDG_CACHE_HOME"}
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
-    data = None if witness is None else json.dumps(witness).encode()
     command = job.check if witness is None else job.witness
-    with log.open("wb") as f:
-        with subprocess.Popen(
-            command,
-            cwd=src,
-            env=env,
-            shell=False,
-            stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
-            stdout=f,
-            stderr=subprocess.STDOUT,
-        ) as process:
-            tree = job_object(process.pid)
+    # The witness goes in as a file, not a pipe: on Windows communicate() fills a pipe before it looks at the
+    # timeout, so a command that never reads a large witness would never time out.
+    feed = Path(os.devnull) if witness is None else src.parent / "witness.json"
+    if witness is not None:
+        feed.write_bytes(json.dumps(witness).encode())
+    try:
+        with log.open("wb") as f, feed.open("rb") as stdin:
             try:
-                process.communicate(data, timeout=job.timeout)
-                code = process.returncode
-            except subprocess.TimeoutExpired:
-                # A timeout is a failed check, not a crash: stop the whole tree and report it.
-                stop_tree(process, tree)
-                process.wait()
-                code = TIMED_OUT
-            except BaseException:
-                process.kill()
+                started = subprocess.Popen(
+                    command, cwd=src, env=env, shell=False, stdin=stdin, stdout=f, stderr=subprocess.STDOUT
+                )
+            except OSError:
+                # Nothing ran. Take the copied tree away, or the next build of this name stops at the mkdir above.
+                shutil.rmtree(src, ignore_errors=True)
                 raise
-            finally:
-                if tree:
-                    _kernel32().CloseHandle(tree)
+            with started as process:
+                tree = job_object(process.pid)
+                try:
+                    process.communicate(timeout=job.timeout)
+                    code = process.returncode
+                except subprocess.TimeoutExpired:
+                    # A timeout is a failed check, not a crash: stop the whole tree and report it.
+                    stop_tree(process, tree)
+                    process.wait()
+                    code = TIMED_OUT
+                except BaseException:
+                    # Ctrl-C too: closing the Job Object handle stops nothing, so what the check started would run on.
+                    stop_tree(process, tree)
+                    raise
+                finally:
+                    if tree:
+                        _kernel32().CloseHandle(tree)
+    finally:
+        if witness is not None:
+            try:
+                feed.unlink(missing_ok=True)  # The build folder keeps the check's log, not a copy of its input.
+            except OSError:
+                pass  # A process the witness left running still holds it open.
     require(src.resolve() == base, f"check replaced the build folder: {src}")
     verify(src, candidate)
     feedback = {"check_exit": code}

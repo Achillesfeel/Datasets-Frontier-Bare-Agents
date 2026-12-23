@@ -3,7 +3,7 @@
 Give a bare doer a skill when the skill's method matters to the job. Otherwise use a plain doer.
 
 - Run commands from the Bare Agents skill folder, in a clone or an installed copy.
-- Use `python3` instead of `python` on Linux and macOS.
+- Use `python3` if `python` is not found.
 - Replace `<jobs>` and `<skills>` with real folders outside this skill.
 - See [commands](commands.md) for other flags.
 
@@ -76,7 +76,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "<jobs>/task.md" --dirs "<
 ## Check actual use
 
 1. Look for `skills kept` and `load check passed` in the launcher's own output (standard error). These prove setup, not use.
-2. Confirm exit 0 and `"ok": true` in the output file.
+2. Confirm exit 0 and `"ok": true` in the output file, and check `refused` there even when `ok` is true. If it is set, the trial has not passed: narrow the task or ask the user before you launch more.
 3. Find `session_id` in the job's `result.json`, then open that transcript under `projects` in the Claude configuration folder.
 4. Look for the core skill's instructions and a `Skill` call for each helper.
 5. Review the diff and rerun the tests yourself.

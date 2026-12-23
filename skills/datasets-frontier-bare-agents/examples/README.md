@@ -45,9 +45,10 @@ local paths.
 `prepare.py` looks for Prefetch's `job_packet.py` in this order.
 
 1. An explicit `--prefetch PATH/TO/job_packet.py` overrides discovery. If that file is missing, preparation stops.
-2. Without an explicit path, it looks for an installed Prefetch. The version pair is Bare Agents `2.7.0` with Prefetch `1.11.0`.
-   A copy installed at `datasets-frontier-bare-agents/2.7.1` looks for
-   `datasets-frontier-prefetch/1.11.1` under the same parent folder.
+2. Without an explicit path, it looks for an installed Prefetch. The only version pair is Bare Agents `2.7.2` with Prefetch `1.11.3`.
+   A copy installed at `datasets-frontier-bare-agents/2.7.2` looks for
+   `datasets-frontier-prefetch/1.11.3` under the same parent folder.
+   A copy installed at any other version skips this step.
 3. If step 2 finds nothing, it looks for a clone beside the Bare Agents clone, named `Datasets-Frontier-Prefetch`,
    `datasets-frontier-prefetch` or `prefetch`.
 
@@ -150,5 +151,9 @@ Results go to `result/` inside the job directory, such as
 change produces `result/selected.patch`. The originals stay in `src/`, and
 the workflow has no apply command. A job runs once, because `result/` must
 not already exist. Prepare a new directory for another attempt.
+To keep the finished stages of a stopped run, change `output` in `JOB.json`
+to a new folder instead, then add `--reuse` with the earlier `result/` path to
+both `plan` and `run`. Stages whose inputs are unchanged are not paid again. See
+[Resume after a stop](../references/workflows.md#resume-after-a-stop).
 Get separate permission before applying a change, sending a notice or
 posting anything.

@@ -131,14 +131,22 @@ def test_f053_synthetic_reply_is_a_failed_row(tmp_path, monkeypatch):
         return ro.run_one(["claude"], {}, "Do the steps.", packet, tmp_path / "pack.answer.md", 5)
 
     # A real model's answer is still accepted, even when it uses the same words.
-    assert run("claude-haiku-4-5", "Prompt is too long", "Prompt is too long")["ok"] is True
+    accepted = run("claude-haiku-4-5", "Prompt is too long", "Prompt is too long")
+    assert accepted["ok"] is True
+    assert not accepted.get("limit_hit")
 
     for result_text in ("Prompt is too long", ""):
         row = run("<synthetic>", "Prompt is too long", result_text)
         assert row["ok"] is False
         assert "split this packet in two" in row["error"]
         assert "Prompt is too long" in row["error"]
-        assert "limit_hit" in row
+        # A packet that is too long is no usage limit: the flag stops the whole batch, so it must be False here.
+        assert row["limit_hit"] is False
+
+    # The CLI's own usage-limit message is a refusal that does stop the batch.
+    row = run("<synthetic>", "You've hit your limit", "You've hit your limit")
+    assert row["ok"] is False
+    assert row["limit_hit"] is True
 
 
 def test_f058_one_failing_packet_does_not_cancel_the_batch(tmp_path, monkeypatch, capsys):

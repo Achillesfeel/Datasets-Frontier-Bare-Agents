@@ -13,7 +13,7 @@ def main():
     rows = json.loads((root / "review-counts.json").read_bytes())
     expected = Counter(product(cases, methods, models, ("good", "bad"), range(1, 4)))
     actual = Counter((r["case"], r["stage"], r["model"], r["label"], r["rep"]) for r in rows)
-    if expected != actual or len(rows) != 288:
+    if expected != actual:
         raise ValueError("Incomplete or repeated assignments")
     for stage in methods:
         tests = [r for r in rows if r["stage"] == stage]
@@ -23,9 +23,10 @@ def main():
             if record["correct"] != (record["valid"] and record["alive"] == (record["label"] == "good")):
                 raise ValueError("Verdict does not match the labelled proposal")
         report = {
-            "accepted_good": sum(r["alive"] for r in good),
+            # An invalid verdict is no accept, whatever its alive flag says.
+            "accepted_good": sum(r["valid"] and r["alive"] for r in good),
             "rejected_bad": sum(r["correct"] for r in bad),
-            "accepted_bad": sum(r["alive"] for r in bad),
+            "accepted_bad": sum(r["valid"] and r["alive"] for r in bad),
             "invalid": sum(not r["valid"] for r in tests),
             "each_label": len(good),
         }

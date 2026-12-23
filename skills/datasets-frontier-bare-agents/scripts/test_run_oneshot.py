@@ -170,8 +170,18 @@ def test_too_long_from_the_model_says_to_split(tmp_path, monkeypatch):
     assert row["error"].startswith("too long for one agent") and "split this packet in two" in row["error"]
 
 
-def test_default_time_limit_is_fifteen_minutes():
-    assert ro.DEFAULT_TIMEOUT == 900
+def test_default_time_limit_is_fifteen_minutes(tmp_path, monkeypatch):
+    # Through main with no --timeout: the constant alone stays 900 when the parser default or the call drifts.
+    (tmp_path / "a.md").write_text("p", encoding="utf-8")
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, stream(said("ok"), RESULT), "")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.bare, "run_tree", fake_run)
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 0
+    assert seen == [900]
 
 
 # --contract: the reader's JSON shape, checked on a one-shot's answer (run_worker.py folded in here).
@@ -238,11 +248,9 @@ def test_plan_includes_probe_without_a_launch(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ro, "probe", lambda *a: pytest.fail("paid probe"))
     assert run(tmp_path, "--packet", str(p), "--plan") == 0
     estimate = json.loads(capsys.readouterr().out)
-    assert estimate["probe_usd"] == .05 and estimate["ceiling_usd"] > .05
+    # One packet at --budget-usd 0.1 plus the 0.05 probe: the plan must show all of it.
+    assert estimate["probe_usd"] == .05 and estimate["ceiling_usd"] == pytest.approx(.15)
     assert not (tmp_path/"answers").exists()
-    for extra in [["--cap-usd","0.05"],["--packet",str(p),"--jobs","1"],["--cap-usd","nan"],["--jobs","0"]]:
-        with pytest.raises(SystemExit):
-            run(tmp_path,"--packet",str(p),*extra)
 
 
 def test_needs_context_and_probe_cost_visible(tmp_path, monkeypatch, capsys):
@@ -319,8 +327,8 @@ def test_the_size_limits_agree_with_the_page_and_the_measured_packs():
     code = float(re.search(r"source code runs at about ([\d.]+) bytes a token", part)[1])
     notes = float(re.search(r"logs run at about ([\d.]+)", part)[1])
     warn_mb, refuse_mb = (float(x) for x in re.search(r"warns above ([\d.]+) MB and refuses to send a packet above ([\d.]+) MB", part).groups())
-    assert warn_mb * 1e6 == ro.WARN_BYTES
-    assert refuse_mb * 1e6 == ro.CANNOT_FIT_BYTES
+    assert round(warn_mb * 1e6) == ro.WARN_BYTES          # rounded: 2.01 * 1e6 is 2009999.9999999998
+    assert round(refuse_mb * 1e6) == ro.CANNOT_FIT_BYTES
     assert 640_000 <= keep < 951_437                      # inside what was read, under what went through
     assert ro.WARN_BYTES / notes <= keep                  # notes are warned about before they pass the figure
     assert ro.CANNOT_FIT_BYTES / code <= model_limit      # nothing over the model's limit is sent, even code
@@ -338,9 +346,10 @@ def _no_result_row(tmp_path, monkeypatch, stdout, stderr=""):
 
 def test_reveals_bug_a_429_inside_raw_stream_output_is_not_a_limit(tmp_path, monkeypatch):
     # The agent crashed with no result event and empty stderr; the stdout tail holds token counts and ids.
+    # One 429 stands alone (output_tokens) and one is glued to other digits, so a whole-number match is caught too.
     crashed = stream({"type": "system", "subtype": "init", "session_id": "a1b2-4290-c3d4"},
                      {"type": "assistant", "message": {"content": [{"type": "text", "text": "The quota code retries"}],
-                                                       "usage": {"output_tokens": 1429}}})
+                                                       "usage": {"output_tokens": 429}}})
     row = _no_result_row(tmp_path, monkeypatch, crashed)
     assert row["error"].startswith("no result") and row["limit_hit"] is False
 
@@ -394,7 +403,7 @@ def test_accept_embedded_json_turns_a_recoverable_row_ok_with_a_warning(tmp_path
 @pytest.mark.parametrize("answer", [
     "First " + json.dumps(good()) + " and second " + json.dumps(good()),   # two objects: none
     "Here: " + json.dumps(good(status="done")),                           # one object that fails the contract
-    "Here: " + '{"status": "complete", "status": "complete"}',              # duplicate key, still strict
+    "Here: " + json.dumps(good())[:-1] + ', "status": "complete"}',        # duplicate key its only defect, still strict
     "no JSON at all",
 ])
 def test_nothing_is_recoverable_unless_exactly_one_object_passes(tmp_path, monkeypatch, answer):

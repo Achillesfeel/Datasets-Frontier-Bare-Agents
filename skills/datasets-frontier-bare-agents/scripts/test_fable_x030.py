@@ -12,13 +12,10 @@ ro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ro)
 
 
-def test_x030_one_file_under_two_spellings_is_a_duplicate(tmp_path, monkeypatch, capsys):
+def refuser(tmp_path, monkeypatch, capsys):
+    """Return refusal(*packets): what packet_inputs writes when it refuses them, or "" when it accepts them."""
     steps = tmp_path / "steps.md"
     steps.write_text("Summarise the packet.\n", encoding="utf-8")
-    first, second = tmp_path / "Pack.md", tmp_path / "pack.md"
-    first.write_text("packet body\n", encoding="utf-8")
-    if not second.is_file():
-        pytest.skip("needs a case-insensitive file system, as on macOS or Windows")
 
     def refusal(*paths):
         argv = ["--prompt-file", str(steps), "--model", "haiku", "--jobs", "2", "--budget-usd", "0.5"]
@@ -35,8 +32,19 @@ def test_x030_one_file_under_two_spellings_is_a_duplicate(tmp_path, monkeypatch,
     # macOS: resolve() keeps the letter case as typed, and paths compare case-sensitively (Windows paths do not).
     monkeypatch.setattr(Path, "resolve",
                         lambda self, strict=False: PurePosixPath(os.path.abspath(self).replace(os.sep, "/")))
-    assert "duplicate packet path" in refusal(first, second)
+    return refusal
 
+
+def test_x030_one_file_under_two_spellings_is_a_duplicate(tmp_path, monkeypatch, capsys):
+    first, second = tmp_path / "Pack.md", tmp_path / "pack.md"
+    first.write_text("packet body\n", encoding="utf-8")
+    if not second.is_file():   # only this check needs such a disk; the ones below run everywhere
+        pytest.skip("needs a case-insensitive file system, as on macOS or Windows")
+    assert "duplicate packet path" in refuser(tmp_path, monkeypatch, capsys)(first, second)
+
+
+def test_x030_hard_links_are_two_packets_and_a_directory_is_named_as_such(tmp_path, monkeypatch, capsys):
+    refusal = refuser(tmp_path, monkeypatch, capsys)
     # Two hard links are two directory entries: still accepted, even when the names differ only by case.
     (tmp_path / "one").mkdir()
     (tmp_path / "two").mkdir()

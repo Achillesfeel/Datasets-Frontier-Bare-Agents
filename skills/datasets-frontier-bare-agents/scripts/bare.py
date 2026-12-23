@@ -22,10 +22,12 @@ MAX_JOBS = 16   # one laptop did best at 15 to 16 slim agents at once, and worse
 ONESHOT_PROBE_USD = 0.05
 CONFIRM_ABOVE = 10
 # 429 counts only as a number of its own, not inside a token count, a process id or a request id, and not as a line
-# number, a duration or a size. A disk quota and an overloaded function are not usage limits.
+# number, a duration or a size. A disk quota (macOS writes "Disc"), Windows error 1816 "Not enough quota", a line
+# with a browser's QuotaExceededError, a file size or memory limit and an overloaded function are not usage limits.
 LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|ratelimiterror|too ?many ?requests|"
                            r"(?<![a-z0-9])(?<!\d[.,])(?<!line )(?<!\.py:)(?<!\.js:)(?<!\.ts:)(?<!\.go:)(?<!\.c:)429(?![a-z0-9]|:\d|: (?:error|warning|note)\b|[.,]\d| (?:ms|s|seconds?|bytes?|lines?)\b)|"
-                           r"overloaded(?! (?:function|method|operator))|limit reached|(?<!disk )quota|hit your (?:\S+ )?limit", re.I)
+                           r"overloaded(?! (?:function|method|operator))|(?<!size )(?<!memory )(?<!depth )(?<!files )(?<!recursion )limit reached|"
+                           r"(?m:^(?!.*quotaexceedederror).*?(?<!dis[kc] )(?<!not enough )quota)|hit your (?:\S+ )?limit", re.I)
 
 # Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
 # ANTHROPIC_* settings. --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
@@ -45,6 +47,11 @@ ENV_ALLOW = ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDA
 ENV_PREFIXES = ("ANTHROPIC_",)
 # The session's own variables: --pass-env does not add these. Without CLAUDECODE a worker does not think it is nested.
 ENV_NEVER = re.compile(r"CLAUDECODE|CLAUDE_PID|CLAUDE_.*(MESSAGING|SESSION).*")
+# What claude also reads to reach its provider. These hold or lead to secrets, so they pass only by --pass-env;
+# a worker that cannot sign in or connect without them is why the user is told their names.
+ENV_HINT = {"CLAUDE_CODE_USE_BEDROCK": re.compile(r"AWS_.+"),
+            "CLAUDE_CODE_USE_VERTEX": re.compile(r"CLOUD_ML_REGION|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT"),
+            None: re.compile(r"HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS")}   # None: with any provider
 
 
 def worker_env(extra: list[str] | None = None) -> dict[str, str]:
@@ -53,12 +60,19 @@ def worker_env(extra: list[str] | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if not ENV_NEVER.fullmatch(k.upper()) and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
     env["BARE_AGENTS_WORKER"] = "1"   # lets a guard hook tell a worker from the user's own chat
+    kept = {k.upper() for k in env}
+    switches = [s for s in ENV_HINT if s is None or (os.environ.get(s) or "0").lower() not in ("0", "false", "no", "off")]
+    held = sorted({k.upper() for k in os.environ if any(ENV_HINT[s].fullmatch(k.upper()) for s in switches)} - kept)
+    if held:   # names only: the values are secrets
+        warn_once(f"not passed to workers: {', '.join(held)}. If workers cannot sign in or connect, "
+                  f"add --pass-env NAME for each")
     return env
 
 
 def check_model(name: str) -> str:
-    """Accept one of the four model families, or a full claude-* model ID."""
-    if name in MODELS or re.fullmatch(r"claude-[a-z]+(?:-[0-9]+)+", name or ""):
+    """Accept one of the four model families, or a full claude-* model ID, also in its Bedrock form
+    (us.anthropic.claude-...-v1:0) or Vertex form (claude-...@date)."""
+    if name in MODELS or re.fullmatch(r"(?:[a-z0-9-]+\.)*claude(?:-[a-z0-9]+)+(?:[@:][a-z0-9.:-]+)?", name or "", re.ASCII):
         return name
     raise ValueError(f"choose a worker model: one of {', '.join(MODELS)}, or a full claude-* model ID (got {name!r})")
 
@@ -83,7 +97,7 @@ def error_text(stdout: str) -> str:
     no retry came after it."""
     parts = []
     kinds = (None, "result", "assistant")
-    lines = (stdout or "").splitlines()
+    lines = (stdout or "").split("\n")   # LF only: JSON may carry U+2028, U+2029 or U+0085 raw inside a string
     try:
         whole = json.loads(stdout or "")
     except (ValueError, RecursionError):
@@ -117,10 +131,34 @@ def limit_hit(stderr: str | None, stdout: str | None) -> bool:
 JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)\n```", re.DOTALL | re.IGNORECASE)
 
 
+KEY_READ = re.compile(r'\{\s*"(?:[^"\\]|\\.)*"')   # an object that got as far as its first key
+
+
+def _bracket_end(raw: str, i: int) -> int:
+    """The index after the bracket that closes the one opened at i, strings skipped; -1 if it never closes."""
+    depth, quoted = 0, False
+    while i < len(raw):
+        c = raw[i]
+        if quoted:
+            i += c == "\\"   # the escaped character is skipped with it
+            quoted = c != '"'
+        elif c == '"':
+            quoted = True
+        elif c in "{[":
+            depth += 1
+        elif c in "}]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
+
+
 def find_answer_object(text: str) -> tuple[str | None, dict | None, int, int]:
     """Where an answer's one JSON object is: (form, object, start, end) with form "whole" (the whole text), "fence"
     (one closed code fence around all of it) or "embedded" (exactly one top-level object with only prose around it).
-    Zero objects, two or more, or a top-level array holding objects give (None, None, -1, -1). Decides nothing:
+    Zero objects, two or more, a top-level array holding objects, or an object inside a bracket that read a key and
+    then is cut off or does not parse give (None, None, -1, -1). Decides nothing:
     callers keep their own strict rules and say when they used anything but the whole text."""
     none = (None, None, -1, -1)
     s = (text or "").strip()
@@ -144,8 +182,22 @@ def find_answer_object(text: str) -> tuple[str | None, dict | None, int, int]:
             break
         try:
             value, end = decoder.raw_decode(raw, i)
-        except (ValueError, RecursionError):
-            i += 1
+        except (ValueError, RecursionError) as exc:
+            # A bracket that failed before any key was read is prose, such as [0, 1) or a quoted pattern [^"]+:
+            # step past the one character. Quotes mean nothing there, so nothing is skipped by them.
+            pos = getattr(exc, "pos", None)
+            if pos is not None and not KEY_READ.search(raw, i, pos):
+                i += 1
+                continue
+            # A key was read, so this is a broken answer. Never step inside: what is nested in it is not the answer.
+            i = _bracket_end(raw, i)
+            if i < 0:   # cut off before it closed
+                return none
+            depth = 0
+            for c in raw[i:]:   # a closer too many: a quote in the broken answer ended the skip early
+                depth += (c in "{[") - (c in "}]")
+                if depth < 0:
+                    return none
             continue
         if isinstance(value, dict) or any(isinstance(v, (dict, list)) for v in value):
             found.append((value, i, end))   # a list of plain values, such as [1], is prose
@@ -226,6 +278,59 @@ def _windows_job(pid: int):
         return None
 
 
+class _ProcessEntry(ctypes.Structure):   # PROCESSENTRY32W
+    _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_uint32), ("cntThreads", ctypes.c_uint32),
+                ("th32ParentProcessID", ctypes.c_uint32), ("pcPriClassBase", ctypes.c_long), ("dwFlags", ctypes.c_uint32),
+                ("szExeFile", ctypes.c_wchar * 260)]
+
+
+def _windows_leftovers(proc) -> list[tuple[int, int]]:
+    """Without a job object: (pid, open handle) of each live process this worker started itself. The caller closes
+    the handles; while one is open its pid is not given out again.
+
+    Popen still holds the worker, so the worker's pid is its own: a process that names it as parent and is not
+    older than it is its child. A process whose own parent has also ended is not found."""
+    from ctypes import wintypes
+    found: list[tuple[int, int]] = []
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateToolhelp32Snapshot.restype = k.OpenProcess.restype = wintypes.HANDLE
+        k.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+        k.Process32FirstW.argtypes = k.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(ctypes.c_uint64),) * 4
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+        def born(handle: int) -> int | None:
+            times = [ctypes.c_uint64() for _ in range(4)]
+            return times[0].value if k.GetProcessTimes(handle, *map(ctypes.byref, times)) else None
+
+        worker = born(int(proc._handle))
+        if worker is None:
+            return found
+        snap = k.CreateToolhelp32Snapshot(2, 0)   # TH32CS_SNAPPROCESS
+        if not snap or snap == ctypes.c_void_p(-1).value:
+            return found
+        try:
+            entry = _ProcessEntry()
+            entry.dwSize = ctypes.sizeof(entry)
+            more = k.Process32FirstW(snap, ctypes.byref(entry))
+            while more:
+                if entry.th32ParentProcessID == proc.pid and entry.th32ProcessID != proc.pid:
+                    handle = k.OpenProcess(0x1000, False, entry.th32ProcessID)   # PROCESS_QUERY_LIMITED_INFORMATION
+                    if handle and (born(handle) or 0) >= worker:
+                        found.append((entry.th32ProcessID, handle))
+                    elif handle:   # older than the worker: the child of an earlier owner of the pid
+                        k.CloseHandle(handle)
+                more = k.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            k.CloseHandle(snap)
+    except (OSError, AttributeError, TypeError, ValueError):   # no such call, or not a real Popen
+        pass
+    return found
+
+
 LIVE_TREES: set = set()   # WorkerTree objects whose worker has not ended
 _LIVE_LOCK = threading.Lock()
 DRAIN_SECONDS = 10   # after a stop, the longest wait for the last output
@@ -244,10 +349,19 @@ class WorkerTree:
         self.lock = threading.Lock()
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8",
                                      errors="replace", cwd=cwd, env=env, **extra)
-        self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
-        self.proc.stdin.reconfigure(newline="")   # Windows would write each \n of the prompt as \r\n
-        with _LIVE_LOCK:
-            LIVE_TREES.add(self)
+        self.job = None
+        try:
+            self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
+            self.proc.stdin.reconfigure(newline="")   # Windows would write each \n of the prompt as \r\n
+            with _LIVE_LOCK:
+                LIVE_TREES.add(self)
+        except BaseException:   # a stop signal here would leave a running worker that no list holds
+            self.kill()
+            self.close()
+            for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                with contextlib.suppress(OSError, ValueError):
+                    pipe and pipe.close()
+            raise
         if STOPPING.is_set():   # the launcher began stopping while this worker was being started
             self.kill()
 
@@ -277,6 +391,14 @@ class WorkerTree:
             elif self.job:
                 _kernel32.CloseHandle(self.job)   # kill on close: whatever the worker left behind stops here
                 self.job = None
+            else:   # no job: taskkill cannot walk from a worker that ended, so start at the children it left
+                for pid, handle in _windows_leftovers(getattr(self, "proc", None)):
+                    try:
+                        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15)
+                    except (OSError, subprocess.TimeoutExpired) as exc:
+                        warn_once(f"taskkill failed ({exc}); processes a worker started may still be running")
+                    finally:
+                        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
         with _LIVE_LOCK:   # only now: a signal that breaks in above still finds the tree in kill_all_trees
             LIVE_TREES.discard(self)
 
@@ -382,7 +504,7 @@ def _start_tree(args: list[str], cwd: Path | None, env: dict) -> WorkerTree:
 def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
     """Like subprocess.run(capture_output=True, text=True), but a timeout or an interrupt stops the worker's whole
     process tree, and whatever the worker left running is stopped when it ends. Exception: on Windows without a job
-    object (see _windows_job), what a worker that ended by itself left running may not be stopped.
+    object (see _windows_job), only the processes that worker started itself, and what still hangs under them, are found.
 
     A helper thread talks to the worker and this one only waits, in short steps. On Windows communicate() itself
     blocks past its timeout while a worker does not read a large prompt, and it holds back Ctrl+C."""

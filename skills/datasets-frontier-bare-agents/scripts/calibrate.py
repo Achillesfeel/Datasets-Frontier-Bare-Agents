@@ -34,6 +34,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 EXAMPLE = {"logical_processors": 16, "doers": {"low": 5, "middle": 10, "upper": 16}, "no_tools": {"low": 6, "middle": 16, "upper": 20}}
@@ -41,6 +42,7 @@ PER_AGENT_MB = 300          # measured: about a third of a core and 300 MB for o
 SPARE_MB = 2000             # memory left alone for everything else
 LAUNCHER_LIMIT = 16         # --jobs goes to 16; above that, split the folders over two or more launches
 PROBE_SECONDS = 1.5
+START_WAIT_SECONDS = 30     # how long a probe worker waits for the others to come up before spinning anyway
 WINDOWS_POOL_LIMIT = 60     # Windows waits on at most 63 handles at once, and the pool needs a few besides its workers
 MEMINFO = PROC_MEMINFO = Path("/proc/meminfo")
 OWN_GROUPS = Path("/proc/self/cgroup")
@@ -101,7 +103,8 @@ def linux_power(root: Path, supplies_dir: Path | None = None, profile_file: Path
                 connected.append(online == "1")
     if not can_unplug and not any(connected):
         connected = []      # idle USB or wireless ports on a machine with no battery say nothing about mains
-    mains = any(connected) if connected else next(iter(charging)) if len(charging) == 1 else None
+    # A charger with no readable "online" file is missed above, so a battery that says charging outranks idle ports.
+    mains = True if any(connected) else next(iter(charging)) if len(charging) == 1 else False if connected else None
     profile_path = profile_file or root / "firmware/acpi/platform_profile"
     profile = signal(profile_path)
     saver = {"low-power": True, "power-saver": True, "balanced": False, "balanced-performance": False,
@@ -258,15 +261,37 @@ def _spin(seconds: float) -> int:
     return n
 
 
+_START = None       # in a probe worker: the barrier every worker waits at
+
+
+def _together(barrier) -> None:
+    global _START
+    _START = barrier
+
+
+def _spin_together(seconds: float) -> tuple[int, bool]:
+    """Spin once every worker is up, and say whether they all were. Workers start one after another, and without
+    the wait an early one would finish and take a second task while the late ones were still starting."""
+    together = True
+    try:
+        _START.wait(START_WAIT_SECONDS)
+    except threading.BrokenBarrierError:
+        together = False    # a worker never came up: measure anyway, the pool must not hang
+    return _spin(seconds), together
+
+
 def probe(cores: int) -> dict:
     """Work done by one busy core, then by every core at once. On a healthy machine the total rises with the core
     count; on a throttled one (battery saver, heat, slow efficiency cores) each core does far less when all are busy."""
     alone = _spin(PROBE_SECONDS)
     workers = min(cores, WINDOWS_POOL_LIMIT) if os.name == "nt" else cores
-    with mp.Pool(workers) as pool:
-        together = sum(pool.map(_spin, [PROBE_SECONDS] * workers))
-    scale = together / max(alone, 1)
-    return {"speed_up_with_all_cores": round(scale, 1), "share_kept_per_core": round(scale / workers, 2)}
+    with mp.Pool(workers, _together, (mp.Barrier(workers),)) as pool:
+        spins = pool.map(_spin_together, [PROBE_SECONDS] * workers)
+    scale = sum(n for n, _ in spins) / max(alone, 1)
+    out = {"speed_up_with_all_cores": round(scale, 1), "share_kept_per_core": round(scale / workers, 2)}
+    if not all(together for _, together in spins):
+        out["started_together"] = False     # only said when the figures are in doubt
+    return out
 
 
 def launches(agents: int) -> str:
@@ -287,7 +312,11 @@ def settings(cores: int, avail_mb: int | None, share_kept: float | None, saver: 
         notes.append(f"With every core busy each one kept only {share_kept:.0%} of its speed: the settings are lowered by 40%.")
     if avail_mb is not None:
         cap = max(1, (avail_mb - SPARE_MB) // PER_AGENT_MB)
-        if cap < out["upper"]:
+        if avail_mb - SPARE_MB < PER_AGENT_MB:      # 1 is the floor here, not something memory allows
+            notes.append(f"Free memory ({avail_mb} MB) is below the {SPARE_MB} MB kept spare plus {PER_AGENT_MB} MB for one agent: "
+                         "every setting is 1, the floor, and even that takes from the spare.")
+            out = {k: 1 for k in out}
+        elif cap < out["upper"]:
             notes.append(f"Free memory allows about {cap} agents at once ({PER_AGENT_MB} MB each, {SPARE_MB} MB left spare).")
             out = {k: min(v, cap) for k, v in out.items()}
     out["low"] = min(out["low"], out["middle"])
@@ -316,6 +345,9 @@ def reading(run_probe: bool = True) -> dict:
     chosen, notes = settings(usable, room, share, pw["battery_saver"])
     quiet, more = settings(usable, room, share, pw["battery_saver"], "no_tools")
     notes += [n for n in more if n not in notes]
+    if pr and pr.get("started_together") is False:
+        notes.append(f"The probe's workers did not all start together within {START_WAIT_SECONDS} seconds: "
+                     "the share each core kept may read too high, so throttling may be missed.")
     if probe_failed:
         notes.append("The timed probe could not run here (no process pool could be started): throttling is not measured.")
     if usable < cores:
@@ -331,7 +363,9 @@ def reading(run_probe: bool = True) -> dict:
     notes.append("The plan's usage limit is not measured here: start at low on a new plan and widen while the wave runs.")
     return {"machine": {"logical_processors": cores, "memory_mb": total, "memory_free_mb": avail, **pw}, "probe": pr,
             "agents_at_once": chosen, "no_tools_at_once": quiet, "notes": notes,
-            "example": "Scaled from one laptop with 16 logical processors: doers 5, 10 and 16 at once; one-shots 6, 16 and 20."}
+            "example": "Scaled from one laptop with {} logical processors: doers {}, {} and {} at once; one-shots {}, {} and {}."
+                       .format(EXAMPLE["logical_processors"], *(EXAMPLE[kind][k] for kind in ("doers", "no_tools")
+                                                                for k in ("low", "middle", "upper")))}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -346,6 +380,9 @@ def main(argv: list[str] | None = None) -> int:
         chosen = r["agents_at_once" if a.kind == "doers" else "no_tools_at_once"]
         agents = chosen[a.volume]
         print(min(agents, LAUNCHER_LIMIT))   # every launcher refuses --jobs above LAUNCHER_LIMIT
+        for note in r.get("notes", ()):
+            if note.startswith("Free memory (") and " is below " in note:   # the number alone hides that 1 is the floor
+                print(note, file=sys.stderr)
         if agents > LAUNCHER_LIMIT:
             print(f"The {a.volume} setting for {a.kind} is {agents}, but one launch runs at most {LAUNCHER_LIMIT} at once: "
                   f"split the folders over {launches(agents)}, with their --jobs adding up to {agents}.", file=sys.stderr)

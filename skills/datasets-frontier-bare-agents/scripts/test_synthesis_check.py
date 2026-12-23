@@ -99,7 +99,8 @@ class CommandTests(unittest.TestCase):
             ([FINDER],),
             ([FINDER], []),
             ([FINDER, dict(FINDER, id="0")], [CLAIM]),
-            (b"[\xff]", [CLAIM]),
+            # Valid JSON but for one byte inside a string, so only strict UTF-8 decoding can refuse it.
+            (json.dumps([FINDER]).encode().replace(b"closed", b"clos\xffd"), [CLAIM]),
             ([FINDER], b"["),
             ([FINDER], b'[{"claim":"a","claim":"b"}]'),
             ([FINDER], {}),

@@ -221,9 +221,10 @@ class Control(Wave):
 
     def launcher_starts(self):
         """The launcher's own start times, the ones its stagger counts from: its clock is swapped for one that notes
-        every reading taken outside the main thread. Only job() reads it there (last_start), once per worker; the
-        scheduler runs in the main thread, and --pulse-seconds 0 starts no pulse thread."""
-        starts = []
+        the first reading each worker thread takes, which is job() setting last_start. A later reading in the same
+        thread (an elapsed time, say) is no start. The scheduler runs in the main thread, and --pulse-seconds 0
+        starts no pulse thread."""
+        starts, seen = [], set()   # seen holds the thread objects, so no id is used twice
 
         class Clock:
             def __getattr__(self, name):
@@ -232,7 +233,9 @@ class Control(Wave):
             @staticmethod
             def monotonic():
                 now = time.monotonic()
-                if threading.current_thread() is not threading.main_thread():
+                me = threading.current_thread()
+                if me is not threading.main_thread() and me not in seen:
+                    seen.add(me)
                     starts.append(now)
                 return now
 
@@ -264,14 +267,21 @@ class Control(Wave):
 
     def test_stagger_from_the_control_file(self):
         self.set_control({"stagger": 0.4})
-        log = self.recorder(2.5)
-        fake = tw.run_one
+        self.recorder(2.5)
 
-        def late_w0(cmd, folder, template, timeout):   # planted skew: w0's thread runs 0.1 s late, as on a busy PC
-            if folder.name == "w0":
-                time.sleep(0.1)
-            return fake(cmd, folder, template, timeout)
-        p = mock.patch.object(tw, "run_one", late_w0)
+        class LateW0(threading.Thread):   # planted skew: w0's thread runs 0.1 s late, as on a busy PC
+            def run(self):
+                if any(getattr(arg, "name", None) == "w0" for arg in self._args):
+                    time.sleep(0.1)   # before job() notes the start, so a stagger counted from the scheduler is short
+                super().run()
+
+        class Threads:
+            Thread = LateW0
+
+            def __getattr__(self, name):
+                return getattr(threading, name)
+
+        p = mock.patch.object(tw, "threading", Threads())
         p.start()
         self.addCleanup(p.stop)
         starts = self.launcher_starts()
@@ -283,7 +293,7 @@ class Control(Wave):
         self.assertEqual(self.changes(err), ["run_tool_worker: control: stagger 0 -> 0.4"])
 
     def test_pause_starts_nothing_new_and_lets_running_workers_finish(self):
-        resumed = []
+        resumed, resumer = [], []
 
         def resume_later():   # well after w0 has finished, so the pause alone holds w1 back
             time.sleep(2.0)
@@ -293,12 +303,18 @@ class Control(Wave):
         def on_start(name):
             if name == "w0":
                 self.set_control({"pause": True})
-                threading.Thread(target=resume_later, daemon=True).start()
+                resumer.append(threading.Thread(target=resume_later, name="resume-later", daemon=True))
+                resumer[0].start()
 
         log = self.recorder({"w0": 1.0, "w1": 0.1}, on_start=on_start)
         code, err, rows = self.launch(self.folders(["w0", "w1"]), "--control", str(self.control), jobs="1")
         self.assertEqual(code, 0, err)
         self.assertTrue(all(r["ok"] for r in rows) and len(rows) == 2, rows)
+        # A launcher that ignores the pause is back before the resume: wait for it, so the lines below can say so
+        # and nothing writes into the temp folder after the test.
+        for t in resumer:
+            t.join(10)
+        self.assertEqual(len(resumed), 1, "the resume never ran")
         self.assertLess(log[0][2], resumed[0], "w0 should have finished during the pause")
         self.assertGreaterEqual(log[1][1], resumed[0], "w1 started during the pause")
         self.assertEqual(self.changes(err), ["run_tool_worker: control: pause false -> true",
@@ -312,12 +328,15 @@ class Control(Wave):
         self.assertEqual(len(rows), 2)
 
     def test_bad_json_is_one_warning_and_changes_nothing(self):
-        self.set_control("{not json")
-        log = self.recorder(0.5)
-        code, err, _ = self.launch(self.folders(["w0", "w1", "w2"]), "--control", str(self.control), jobs="1")
+        # The file goes bad after it widened the wave, as a half-written one would: the width must stay.
+        self.set_control({"jobs": 2})
+        log = self.recorder(0.5, on_start=lambda name: name == "w0" and self.set_control("{not json"))
+        code, err, _ = self.launch(self.folders(["w0", "w1", "w2", "w3"]), "--control", str(self.control), jobs="1")
         self.assertEqual(code, 0, err)
         self.assertEqual(len([line for line in err.splitlines() if "control file" in line]), 1, err)
-        self.assertEqual(most_at_once([(s, e) for _, s, e in log]), 1)
+        self.assertEqual(self.changes(err), ["run_tool_worker: control: jobs 1 -> 2"])
+        # The last two start about five bad reads later; the first two alone would be 2 whatever a bad read did.
+        self.assertEqual(most_at_once([(s, e) for _, s, e in log[2:]]), 2)
 
     def test_bad_values_are_one_warning_each_and_good_ones_apply(self):
         self.set_control({"jobs": 17, "stagger": -1, "pause": "yes", "per_key": 2, "width": 4})
@@ -330,7 +349,8 @@ class Control(Wave):
         for word in ("jobs", "stagger", "pause", "per_key", "width"):
             self.assertTrue(any(word in w for w in warnings), (word, warnings))
         self.assertEqual(self.changes(err), ["run_tool_worker: control: jobs 1 -> 2"])
-        self.assertEqual(most_at_once([(s, e) for _, s, e in log[:1]]), 1)
+        self.assertEqual(most_at_once([(s, e) for _, s, e in log[:2]]), 1, "jobs 17 was refused: w0 ran alone")
+        self.assertEqual(most_at_once([(s, e) for _, s, e in log]), 2, "jobs 2 was announced: w2 runs beside w1")
 
 
 class TreeKill(Wave):
@@ -394,14 +414,24 @@ class TreeKill(Wave):
         dirs = self.folders(["w0"])
         ticks = Path(dirs[0]) / "ticks.txt"
 
+        started = []
+
         def interrupt():
-            if wait_for(lambda: size(ticks) > 0):
+            started.append(wait_for(lambda: size(ticks) > 0))
+            if started[0]:
                 _thread.interrupt_main()
 
-        threading.Thread(target=interrupt, daemon=True).start()
+        sender = threading.Thread(target=interrupt, daemon=True)
+        sender.start()
         t0 = time.monotonic()
-        with self.assertRaises(KeyboardInterrupt):
-            self.launch(dirs, jobs="1")
+        interrupted = False
+        try:
+            self.launch(dirs, "--timeout", "15", jobs="1")   # a missed interrupt ends as a timeout, not a hang
+            sender.join(15)   # an interrupt sent just as the launcher returned lands here
+        except KeyboardInterrupt:
+            interrupted = True
+        self.assertEqual(started, [True], "the grandchild never started")
+        self.assertTrue(interrupted, "KeyboardInterrupt not raised")
         self.assertLess(time.monotonic() - t0, 8, "the launcher waited for its worker instead of stopping it")
         self.assert_stopped_growing(ticks)
 

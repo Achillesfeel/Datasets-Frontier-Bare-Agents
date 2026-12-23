@@ -51,7 +51,7 @@ def test_h010_dead_holder_exits_3_and_reasons_are_kept(tmp_path, monkeypatch, ca
         rc, parts, err = run(text)
         if (rc, len(parts)) != (0, 3) or reason not in parts[1] or "0 places" not in parts[2]:
             wrong.append((text, rc, parts))
-        if text != "warn" and "REFUSED: " not in parts[1]:
+        if text != "warn" and (len(parts) < 2 or "REFUSED: " not in parts[1]):
             wrong.append((text, "not refused", parts))
         if text == "warn" and "a bridge warning" not in err:
             wrong.append((text, "warning lost", err))

@@ -13,8 +13,8 @@ def neighbouring_prefetch():
     if len(HERE.parents) < 4:
         return HERE / script  # Too shallow for a sibling; main() asks for --prefetch.
     parent = HERE.parents[3]
-    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.7.1":
-        match = parent.parent / "datasets-frontier-prefetch" / "1.11.1" / script
+    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.7.2":
+        match = parent.parent / "datasets-frontier-prefetch" / "1.11.3" / script
         if match.is_file():
             return match
     for name in ("Datasets-Frontier-Prefetch", "datasets-frontier-prefetch", "prefetch"):
@@ -71,28 +71,35 @@ def main():
         dest.mkdir(parents=True)
     except FileExistsError:
         parser.error("Choose a new directory. Existing jobs are kept intact.")
-    src = dest / "src"
-    src.mkdir()
-    job = dict(EXAMPLES[args.example], root=str(src), output=str(dest / "result"),
-               request=(template / "request.txt").read_text(encoding="utf-8").strip(),
-               prefetch=str(args.prefetch.resolve()), model="haiku", budget_usd=0.30,
-               check=[sys.executable, "-I", "-B", str(dest / "check.py")])
-    for name in job["files"]:
-        shutil.copyfile(template / "src" / name, src / name)
-    shutil.copyfile(template / "check.py", dest / "check.py")
-    if args.contest:
-        job.update(recipe="contest", jobs=2)
-    if args.adversarial:
+    try:
+        src = dest / "src"
+        src.mkdir()
+        job = dict(EXAMPLES[args.example], root=str(src), output=str(dest / "result"),
+                   request=(template / "request.txt").read_text(encoding="utf-8").strip(),
+                   prefetch=str(args.prefetch.resolve()), model="haiku", budget_usd=0.30,
+                   check=[sys.executable, "-I", "-B", str(dest / "check.py")])
+        for name in job["files"]:
+            shutil.copyfile(template / "src" / name, src / name)
+        shutil.copyfile(template / "check.py", dest / "check.py")
         if args.contest:
-            job["adversarial"] = True
-        else:
-            job["recipe"] = "adversarial"
-        job["stages"] = {"challenge": {"instruction": CHALLENGE}}
-        job["witness_check"] = [sys.executable, "-I", "-B", str(dest / "witness.py")]
-        shutil.copyfile(template / "witness.py", dest / "witness.py")
-    path = dest / "JOB.json"
-    path.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
-    print(path)
+            job.update(recipe="contest", jobs=2)
+        if args.adversarial:
+            if args.contest:
+                job["adversarial"] = True
+            else:
+                job["recipe"] = "adversarial"
+            job["stages"] = {"challenge": {"instruction": CHALLENGE}}
+            job["witness_check"] = [sys.executable, "-I", "-B", str(dest / "witness.py")]
+            shutil.copyfile(template / "witness.py", dest / "witness.py")
+        path = dest / "JOB.json"
+        path.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+    except BaseException:
+        # A half-made folder would make the rerun refuse a job that does not exist.
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    # The job is written; a code page that lacks the name must not fail the run.
+    encoding = sys.stdout.encoding or "utf-8"
+    print(str(path).encode(encoding, "backslashreplace").decode(encoding))
 
 
 if __name__ == "__main__":
