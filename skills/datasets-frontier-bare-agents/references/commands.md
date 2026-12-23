@@ -89,6 +89,8 @@ Each figure covers 99 of 100 good answers, rounded up. Prices are from December 
 | 100 to 250 kB | not enough runs | $0.60 | $1.00 | $2.30 |
 | 250 to 600 kB | not enough runs | $1.00 | not enough runs | not enough runs |
 
+One-shots stopped paying for a prompt cache in 2.8.0, and these figures come from runs before that, so they are on the high side. Keep them until new runs replace them.
+
 The budget is a ceiling, not the price: half of the Opus answers from 20 to 50 kB cost under 15 US cents.
 
 ## Run one-shot agents
@@ -111,7 +113,7 @@ This cap fits up to three packets.
 - `--timeout` defaults to 900 seconds per agent. The probe gets the same limit, at most 300 seconds.
 - `--out-dir` defaults to `answers` beside the first packet.
 - `--pass-env NAME` passes one more environment variable. Repeat it as needed.
-- Prompt caching is off, because a one-turn agent never reads its cache back. To turn it on, set `DISABLE_PROMPT_CACHING=0` and add `--pass-env DISABLE_PROMPT_CACHING`.
+- Prompt caching is off, because an agent that answers in one turn never reads its cache back. An answer longer than `--max-output-tokens` takes another turn, which then pays for the whole packet again at the plain price: raise the limit for long answers. To turn it on, set `DISABLE_PROMPT_CACHING=0` and add `--pass-env DISABLE_PROMPT_CACHING`.
 
 ### Use the contract
 

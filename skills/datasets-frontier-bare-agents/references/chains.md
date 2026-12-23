@@ -1,6 +1,6 @@
 # Run a four-tier review chain
 
-[`run_chain.py`](../scripts/run_chain.py) passes files through readers, writers, reviewers and deciders, with script checks between tiers. Agents start through [`run_oneshot.py`](../scripts/run_oneshot.py) with one packet and no tools.
+[`run_chain.py`](../scripts/run_chain.py) passes files through readers, writers, reviewers and deciders, with script checks between tiers. Agents start through [`run_oneshot.py`](../scripts/run_oneshot.py) with one packet and no tools, and without a prompt cache.
 
 - Use a chain to check many files against written rules and get exact edits.
 - See [`SKILL.md`](../SKILL.md) for smaller jobs or work that needs tools.
