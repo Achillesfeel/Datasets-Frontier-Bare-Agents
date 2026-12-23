@@ -21,9 +21,11 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_JOBS = 16   # one laptop did best at 15 to 16 slim agents at once, and worse at 20
 ONESHOT_PROBE_USD = 0.05
 CONFIRM_ABOVE = 10
-# 429 counts only as a number of its own, not inside a token count, a process id or a request id.
-LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|(?<![a-z0-9])(?<!\d[.,])429(?![a-z0-9]|[.,]\d)|overloaded|"
-                           r"limit reached|quota|hit your (?:\S+ )?limit", re.I)
+# 429 counts only as a number of its own, not inside a token count, a process id or a request id, and not as a line
+# number, a duration or a size. A disk quota and an overloaded function are not usage limits.
+LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|ratelimiterror|too ?many ?requests|"
+                           r"(?<![a-z0-9])(?<!\d[.,])(?<!line )(?<!\.py:)(?<!\.js:)(?<!\.ts:)(?<!\.go:)(?<!\.c:)429(?![a-z0-9]|:\d|: (?:error|warning|note)\b|[.,]\d| (?:ms|s|seconds?|bytes?|lines?)\b)|"
+                           r"overloaded(?! (?:function|method|operator))|limit reached|(?<!disk )quota|hit your (?:\S+ )?limit", re.I)
 
 # Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
 # ANTHROPIC_* settings. --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
@@ -180,7 +182,9 @@ def warn_once(text: str) -> None:
 def _windows_job(pid: int):
     """A job object that holds this process, and every process it starts, and kills them all when its last handle
     closes: when the worker ends, when it is stopped, or when the launcher dies, even killed hard. None if it
-    cannot be made (the caller falls back to taskkill /T)."""
+    cannot be made (the caller falls back to taskkill /T).
+
+    The process already runs when it is put in the job, so a child it starts in that short moment stays outside."""
     global _kernel32
     from ctypes import wintypes
     try:
@@ -256,7 +260,10 @@ class WorkerTree:
                 _kernel32.TerminateJobObject(self.job, 1)
             elif self.proc.poll() is None:
                 # The worker still runs, so its pid is its own; taskkill walks its children from it.
-                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True)
+                try:
+                    subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True, timeout=15)
+                except (OSError, subprocess.TimeoutExpired) as exc:   # the worker itself is still stopped below
+                    warn_once(f"taskkill failed ({exc}); processes a worker started may still be running")
             try:
                 self.proc.kill()
             except OSError:
@@ -275,6 +282,13 @@ class WorkerTree:
 
     def _killpg(self) -> None:
         try:
+            if self.proc.returncode is not None:   # collected: its pid is free unless its group still has members
+                try:
+                    os.kill(self.proc.pid, 0)
+                except ProcessLookupError:   # no new process has the pid, so a group of that number is what the worker left
+                    pass
+                else:   # the pid was given out again, which happens only once the worker's group is empty
+                    return
             os.killpg(self.proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
@@ -303,7 +317,10 @@ def kill_all_trees() -> None:
             with _LIVE_LOCK:
                 trees = list(LIVE_TREES)
             for tree in trees:
-                tree.kill()
+                try:
+                    tree.kill()
+                except Exception as exc:   # the other trees must still be stopped
+                    failed.append(exc)
         except Exception as exc:   # raised again below, by the caller's own thread
             failed.append(exc)
         finally:
@@ -364,7 +381,8 @@ def _start_tree(args: list[str], cwd: Path | None, env: dict) -> WorkerTree:
 
 def run_tree(args: list[str], *, cwd: Path | None, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
     """Like subprocess.run(capture_output=True, text=True), but a timeout or an interrupt stops the worker's whole
-    process tree, and whatever the worker left running is stopped when it ends.
+    process tree, and whatever the worker left running is stopped when it ends. Exception: on Windows without a job
+    object (see _windows_job), what a worker that ended by itself left running may not be stopped.
 
     A helper thread talks to the worker and this one only waits, in short steps. On Windows communicate() itself
     blocks past its timeout while a worker does not read a large prompt, and it holds back Ctrl+C."""

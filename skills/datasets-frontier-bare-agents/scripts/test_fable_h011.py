@@ -17,7 +17,7 @@ def test_h011_bridge_timeout_or_oserror_is_refused(tmp_path, monkeypatch):
     def fake_run(cmd, **kw):
         calls.append(cmd)
         n = len(calls)
-        if n == 2:
+        if n == 4:
             raise subprocess.TimeoutExpired(cmd, 600)
         if n == 3:
             raise OSError(7, "Argument list too long")
@@ -32,9 +32,9 @@ def test_h011_bridge_timeout_or_oserror_is_refused(tmp_path, monkeypatch):
     code = bridge_batch.main(["--bridge", str(bridge), str(tmp_path / "live"), str(req)])
 
     text = re.sub(r"(?m)^(## Request \d+: \w+) \[[0-9a-f]{32}\]$", r"\1", out.getvalue())     # the run's own token
-    assert code == 0
+    assert code == 3                       # the holder hangs: stop, keep what is answered
     assert len(calls) == 4
     assert "## Request 1: find\nanswer 1\n" in text
-    assert "## Request 2: find\nREFUSED: " in text
+    assert "## Request 2: find\nanswer 2\n" in text
     assert "## Request 3: find\nREFUSED: " in text
-    assert "## Request 4: find\nanswer 4\n" in text
+    assert "## Request 4" not in text

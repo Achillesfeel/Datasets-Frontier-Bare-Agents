@@ -45,10 +45,10 @@ local paths.
 `prepare.py` looks for Prefetch's `job_packet.py` in this order.
 
 1. An explicit `--prefetch PATH/TO/job_packet.py` overrides discovery. If that file is missing, preparation stops.
-2. Without an explicit path, it checks for a matching installed pair. A Bare Agents copy installed at
-   `datasets-frontier-bare-agents/2.7.0` looks for
-   `datasets-frontier-prefetch/1.11.0` under the same parent folder.
-3. A clone beside the Bare Agents clone, named `Datasets-Frontier-Prefetch`,
+2. Without an explicit path, it looks for an installed Prefetch. The version pair is Bare Agents `2.7.0` with Prefetch `1.11.0`.
+   A copy installed at `datasets-frontier-bare-agents/2.7.1` looks for
+   `datasets-frontier-prefetch/1.11.1` under the same parent folder.
+3. If step 2 finds nothing, it looks for a clone beside the Bare Agents clone, named `Datasets-Frontier-Prefetch`,
    `datasets-frontier-prefetch` or `prefetch`.
 
 If none holds the script, the command exits 2 and asks for `--prefetch`.

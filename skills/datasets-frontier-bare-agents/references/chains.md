@@ -70,6 +70,8 @@ python -I -B scripts/run_chain.py apply "JOB/chain.json" --target "JOB/worktree"
 
 - Expect at least one edit applied and `0 not`. Inspect the changed file.
 - Add files, slices or lenses only after this check passes.
+  - A slice is one list of files in a workflow.
+  - A lens is one kind of check. The `lenses` setting says how many to use. See [Set the config](#set-the-config).
 
 ## Follow the tier rules
 
@@ -77,12 +79,12 @@ python -I -B scripts/run_chain.py apply "JOB/chain.json" --target "JOB/worktree"
 |---|---|---|
 | `w1` readers | Lenses × slices | Confirms quoted words |
 | `w2` writers | One per slice | Finds each `before` text exactly once |
-| `w3` reviewers | Lenses × workflows | Counts accept, amend and reject |
-| `w4` deciders | One per workflow | Rechecks edits and requires a report |
+| `w3` reviewers | Lenses × workflows with edits | Counts accept, amend and reject |
+| `w4` deciders | One per workflow with edits | Rechecks edits and requires a report |
 
 - Lens 1 checks the rules. Lens 2 checks file agreement for readers and usability for reviewers.
 - Readers, writers and reviewers can partly fail while the chain continues. The run then exits 6. See [Handle failures and retries](#handle-failures-and-retries).
-- Every decider must succeed, or the script publishes no decisions.
+- Every scheduled decider must succeed, or the script publishes no decisions.
 - A workflow whose writers produced no edits starts no reviewer and no decider. Its `final/` report lists the writers' notes.
 
 ## Set the config

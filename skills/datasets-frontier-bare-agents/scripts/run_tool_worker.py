@@ -76,7 +76,10 @@ def guard_hooks(settings_path: Path | None = None) -> list:
     except (OSError, ValueError, AttributeError) as exc:
         warn_once(f"user settings {path}: guard hooks not readable ({exc}); no guard hooks from it apply to the workers")
         return []
-    return hooks if isinstance(hooks, list) else []
+    if not isinstance(hooks, list):
+        warn_once(f"user settings {path}: hooks.PreToolUse is not a list; no guard hooks from it apply to the workers")
+        return []
+    return hooks
 
 
 def ancestor_excludes(folders: list[Path]) -> list[str]:
@@ -170,7 +173,8 @@ def probe(cmd: list[str], folder: Path, timeout: int) -> dict:
 def listed_skills(cmd: list[str], folder: Path, timeout: int = 120) -> list[str]:
     """The skills a worker started in this folder would list, read from Claude Code's start-up event.
 
-    The process is stopped as soon as that event arrives, before any model call."""
+    The process is stopped as soon as that event arrives. Its first model call may already have been sent by then;
+    any cost of that call is not in the reported cost."""
     env = worker_env()
     pcmd = list(cmd)
     pcmd[pcmd.index("--output-format") + 1] = "stream-json"
@@ -298,10 +302,11 @@ def discover_hidden(cmd: list[str], folders: list[Path], keep: list[str], jobs: 
           concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(folders), 4)) as pool):
         try:
             # Large .claude trees are hashed side by side; the same short waits let Ctrl+C through here too.
-            hashing = [pool.submit(skill_set_key, folder, keep, stop) for folder in folders]
+            # A single folder has nothing to be grouped with, so it is its own key, unread.
+            hashing = [pool.submit(skill_set_key, folder, keep, stop) for folder in folders] if len(folders) > 1 else []
             while concurrent.futures.wait(hashing, timeout=0.1).not_done:
                 pass
-            keys = [f.result() for f in hashing]
+            keys = [f.result() for f in hashing] if hashing else list(folders)
             for key, folder in zip(keys, folders):
                 first.setdefault(key, folder)
             futures = {key: pool.submit(check, folder) for key, folder in first.items()}
@@ -566,7 +571,48 @@ def worker_result(stdout: str, work: Path | None = None) -> tuple[dict, dict]:
     return outer, info
 
 
-def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: int) -> dict:
+def file_mark(path: Path) -> tuple | None:
+    """Changes when the file is replaced or edited. A link is never followed; None when nothing can be seen there."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    return info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def folder_marks(folder: Path) -> dict:
+    """Where the folder really is, and the state of the files the launcher writes there; taken before the worker starts."""
+    return {".": os.path.realpath(folder)} | {name: file_mark(folder / name) for name in ("result.json", "stderr.txt")}
+
+
+def save_files(folder: Path, files: dict[str, str], before: dict | None = None) -> None:
+    """Write the launcher's own files as new files, never through a link; raises OSError when one cannot be written.
+
+    A file or link the worker itself left under such a name is kept as worker-<name>; an earlier run's is removed."""
+    before = before or folder_marks(folder)
+    if os.path.realpath(folder) != before["."]:
+        raise OSError(f"{folder} now leads to another folder")
+    for name, text in files.items():
+        path, aside = folder / name, None
+        mark = file_mark(path)
+        if mark and mark != before[name] and (_is_link(path) or not path.is_dir()):
+            aside, n = folder / f"worker-{name}", 1
+            while os.path.lexists(aside):
+                n += 1
+                aside = folder / f"worker-{n}-{name}"
+            os.rename(path, aside)
+        elif mark:
+            os.unlink(path)   # removes a link, not what it points to; a real folder raises
+        with open(path, "x", encoding="utf-8", errors="replace") as f:   # "x" never opens an existing path or link
+            f.write(text)
+        if aside:
+            try:
+                print(f"run_tool_worker: {folder.name}: the worker's own {name} was kept as {aside.name}", file=sys.stderr)
+            except (OSError, ValueError):
+                pass   # nobody reads standard error any more: the files and the row still count
+
+
+def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: int, before: dict | None = None) -> dict:
     """A stopped worker's row. What it streamed before the stop is kept as partial_text, never as a report, and
     result.json is rewritten marked timed_out, so an earlier run's file cannot pass for this run's."""
     stdout, stderr = (s.decode("utf-8", "replace") if isinstance(s, bytes) else s or "" for s in (exc.output, exc.stderr))
@@ -586,8 +632,7 @@ def timed_out(row: dict, folder: Path, exc: subprocess.TimeoutExpired, timeout: 
              "session_id": session}
     error = f"timed out after {timeout}s"
     try:   # the text may hold half an emoji (a lone surrogate), and the worker may have removed its own folder
-        (folder / "result.json").write_text(json.dumps(saved | info, ensure_ascii=False), encoding="utf-8", errors="replace")
-        (folder / "stderr.txt").write_text(stderr, encoding="utf-8")
+        save_files(folder, {"result.json": json.dumps(saved | info, ensure_ascii=False), "stderr.txt": stderr}, before)
     except OSError as write_error:
         error += f"; could not write its result files: {write_error}"
     row.update(info, partial_text=partial, session_id=session, stop="timed_out",
@@ -602,17 +647,17 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
     if not prompt.strip():
         return row | {"error": "not sent: empty prompt", "cost_usd": 0, "cost_known": True}
     try:
+        before = folder_marks(folder)
         proc = run_tree(cmd, input=prompt, cwd=folder, env=worker_env(), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        return timed_out(row, folder, exc, timeout)
+        return timed_out(row, folder, exc, timeout, before)
     except OSError as exc:   # the folder was removed while it waited: one failed row, the other workers go on
         return row | {"error": f"could not start the worker: {exc}", "cost_usd": 0, "cost_known": True}
     outer, info = worker_result(proc.stdout, folder)
     refusal = info.pop("refusal_error", None)
     unwritten = None
     try:   # as in timed_out: a lone surrogate or a removed folder must not stop the other workers
-        (folder / "result.json").write_text(json.dumps(outer | info, ensure_ascii=False), encoding="utf-8", errors="replace")
-        (folder / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
+        save_files(folder, {"result.json": json.dumps(outer | info, ensure_ascii=False), "stderr.txt": proc.stderr}, before)
     except OSError as write_error:
         unwritten = f"could not write its result files: {write_error}"
     row.update(info, turns=outer.get("num_turns"), report=outer.get("result"),
@@ -663,7 +708,7 @@ def main() -> int:
                     help="Print a progress line this often while workers run (default 120, at most 3600; 0 = off)")
     ap.add_argument("--skill", type=Path, action="append", default=[],
                     help="Skill folder to copy into every working folder and keep (repeatable); turns skills on")
-    ap.add_argument("--confirm-count", type=int, help=f"Required above {CONFIRM_ABOVE} folders: the exact count")
+    ap.add_argument("--confirm-count", type=int, help=f"Required above {CONFIRM_ABOVE} folders: the exact count; checked whenever given")
     ap.add_argument("--out", type=Path, help="Append one JSON summary line per worker here")
     ap.add_argument("--json-answer", action="store_true",
                     help="Add the report's one JSON object to each row as `answer`, with `answer_recovered` true when prose "
@@ -700,6 +745,8 @@ def main() -> int:
         return 4
     if a.max_turns <= 0 or a.timeout <= 0:
         ap.error("--max-turns and --timeout must be above 0")
+    if a.timeout > threading.TIMEOUT_MAX:   # a longer wait overflows and would end the wave
+        ap.error(f"--timeout must be at most {int(threading.TIMEOUT_MAX)}")
     if not _number(a.budget_usd) or a.budget_usd <= 0:
         ap.error("--budget-usd must be above 0")
     if not 0 <= a.pulse_seconds <= MAX_PULSE:
@@ -750,7 +797,7 @@ def main() -> int:
         print(f"run_tool_worker: {', '.join(linked)} is a link, and --skill would change what it points to; "
               "put a copy in the worker's folder instead. No worker started.", file=sys.stderr)
         return 5
-    if len(folders) > CONFIRM_ABOVE and a.confirm_count != len(folders):
+    if a.confirm_count != len(folders) and (a.confirm_count is not None or len(folders) > CONFIRM_ABOVE):
         print(f"run_tool_worker: {len(folders)} workers would start; pass --confirm-count {len(folders)} to go ahead",
               file=sys.stderr)
         return 5

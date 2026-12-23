@@ -17,5 +17,5 @@ def test_h018_relative_root_passes(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="file changed: pkg/a.txt"):
         flow_io.verify(Path("."), {"pkg/a.txt": b"other bytes\n"})
     # A name that escapes the root is still refused.
-    with pytest.raises(ValueError, match="file changed"):
+    with pytest.raises(ValueError, match="reached through a symlink"):
         flow_io.verify(Path("."), {"../outside.txt": b"same bytes\n"})

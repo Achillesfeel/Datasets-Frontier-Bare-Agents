@@ -20,3 +20,47 @@ Run `python -I -B score.py` here for the observed totals. Expect two rows, `revi
 - `verify.py` proves the fixture pairs and `score.py` verifies the recorded assignments and totals. Neither recreates the model responses. This is a small repeated trial on synthetic code, with eight independent examples. Other domains and prompts can give different results.
 
 The [paging example](../skills/datasets-frontier-bare-agents/examples/README.md) shows a trusted local witness checker in a real workflow. In the recorded contest, one reader, two writers, two reviewers and two challengers took part. Identical passing proposals required no judge. Applying and reversing the patch was tested on a disposable copy.
+
+## Brief, check and ladder study
+
+This is the evidence for [Start from a brief](../skills/datasets-frontier-bare-agents/references/workflows.md#start-from-a-brief). It is separate from the fixtures above. `verify.py` and `score.py` do not check these figures.
+
+The study used 24 fresh held-out repair jobs, each run twice. **The user was simulated**: a model holding the precise intent stood in for a person.
+
+| What the workers got | Correct |
+|---|---|
+| Raw vague request, one-shot | Haiku 22 of 48, Sonnet 29 of 48, Opus 22 of 48 |
+| Brief corrected by the user, one-shot | Haiku 40 of 48, Sonnet 42 of 48 |
+| Corrected brief, check drafted from it by Opus, `gated` ladder | 47 of 48 |
+| The same with Sonnet drafting the check | 45 of 48 |
+| Full precise request and no draft, Sonnet check, `gated` ladder | 46 of 48 |
+| The same with Opus drafting the check | 45 of 48 |
+| The same with Haiku drafting the check | 27 of 48, with 20 stopped |
+| Full precise request, one-shot | Haiku 40 of 48, Sonnet 44 of 48, Opus 46 of 48 |
+| Draft brief used unread, one-shot | Haiku 11 of 48, Sonnet 13 of 48 |
+| Draft brief used unread, same `gated` route | 14 of 48, with 30 wrong patches |
+| Draft plus one line typed by the user (20 words), same route | 25 of 48, with 18 wrong patches |
+| Draft plus a paragraph from the user (60 words), same route | 32 of 48, with 13 wrong patches |
+
+- The `gated` runs with a corrected brief delivered no wrong patch. One stopped without an answer. They cost about US$0.12 a job, and 32 of the 35 patches came from the Haiku rung.
+- Those runs used the ladder Haiku, Sonnet, Opus with `check_model` set to Opus. They set `stop_if_baseline_passes` and `share_check_output` to `true`.
+- Study scripts drove the recipe for the table above. Through the `brief`, `check` and `run` commands, on all 24 jobs with a simulated user: with Opus drafting the check, 23 correct, none wrong and 1 stopped; with Sonnet, 19 correct, 3 wrong, 1 stopped and 1 refused for a guess mark. Each wrong run had a check that the reference answer fails.
+- Nobody read the drafted checks in any measured run. Reading the check is the step that would catch a wrong one.
+- **Unread briefs.** With nothing corrected, the `gated` route delivered 30 wrong patches in 48 runs. Each passed its check, because the check was drafted from the same wrong brief.
+- **The user's words are what count.** A full correction inserted or changed about 114 words in the draft. Ticking lines, answering lettered questions, giving one example or having a stronger model draft the brief showed no clear gain over the unread draft in one block of 24 runs each (6 to 9 of 24 correct).
+- **Who drafts the check.** In the study scripts Sonnet gave 91 of 96 correct against 92 for Opus, with no wrong patch from either, at about half the cost a check. Through the commands Sonnet's runs delivered 3 wrong answers in 24 and Opus's none. Haiku could not draft a usable check for about half the jobs.
+- **Precise requests.** A Sonnet or Opus one-shot fixed 36 of 36 jobs that needed a fix. The check and the ladder fixed 34 of 36 and stopped twice. Their gain was on jobs where nothing should change: 6 of 6 left alone, against 2 and 4 of 6. That rests on 3 such jobs run twice. The last 3 of the 24 jobs could not be done as asked, so the right answer was to stop.
+- **Where a check already exists** the ladder alone cost about US$0.01 a job. Drafting the check was the dear part (US$0.04 with Sonnet, US$0.09 with Opus).
+
+## Function and whole-script check drafts
+
+`workflow.py check` drafts a check as one function or as a whole script. Both forms were measured on 48 confirmed briefs, with a simulated user, and scored against hidden reference answers.
+
+| Form | Model | Valid checks | Would have certified a wrong result |
+|---|---|---|---|
+| One function | Sonnet | 44 of 48 | 4 of 48 |
+| One function | Opus | 42 of 48 | 6 of 48 |
+| Whole script | Sonnet | 35 of 48 | 12 of 48 |
+| Whole script | Opus | 38 of 48 | 9 of 48 |
+
+The source text for this table did not give the model versions. `score.py` and `verify.py` do not recount these figures.

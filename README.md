@@ -54,6 +54,8 @@ Add `"adversarial": true` to a contest for both checks. Set different instructio
 
 ## Did a second opinion help?
 
+Yes. It caught faults that the first smoke check missed. Independent review rejected 68 of 72 faulty submissions and accepted none. Adversarial challenge, which also asks for a failing input, rejected 68 and accepted 1.
+
 Eight pairs of synthetic solutions all passed the first smoke check. Three Claude models assessed each solution three times in each role, for 288 reviews. Each row below covers 72 correct and 72 faulty submissions.
 
 | Role | Correct accepted | Faulty rejected | Faulty accepted | Invalid replies |
@@ -61,7 +63,7 @@ Eight pairs of synthetic solutions all passed the first smoke check. Three Claud
 | Independent review | 72 | 68 | 0 | 4 |
 | Adversarial challenge | 72 | 68 | 1 | 3 |
 
-The challenge produced **68 reproducible counterexamples**. Ordinary review caught as many bad proposals. One challenge wrongly cleared a fault. Keep strong local tests in the workflow. [Replay the fixtures and check the totals](benchmarks/README.md)
+Adversarial challenge rejected no more faulty submissions than independent review. It did produce 68 reproducible counterexamples, which are inputs that show the fault. Keep strong local tests in the workflow. [Replay the fixtures and check the totals](benchmarks/README.md)
 
 ## Use only what you need
 
@@ -91,4 +93,4 @@ Only if the earlier `bare-agents` plugin is installed: switch to `datasets-front
 
 Run `python -m pytest -q -rs skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. A good run ends with a line that says `passed` and does not say `failed` or `error`. `-rs` lists each skipped test with its reason. Check those reasons for platform and model requirements.
 
-**2.7.0** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
+**2.7.1** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
