@@ -9,7 +9,7 @@
 
 For people who use Claude Code to change code. You write a job file. Claude proposes a fix on a copy of your files. Your own check decides what passes. When a fix is selected, you get a patch file. Your own files are not changed.
 
-The `plan` command prints the cost ceiling. It makes no paid calls. Use one writer for a clear change. Use two to ten competing writers when more than one fix could be right.
+The `plan` command prints the cost ceiling. It makes no paid calls. Use one writer for a clear change. Use a pair, a builder and an independent reviewer, for a small change that should not rest on one opinion. Use two to ten competing writers when more than one fix could be right.
 
 In a test, 8 faulty fixes all passed a quick check. In 72 Claude reviews of those fixes, 68 rejected the fix and none accepted it. 4 replies were invalid. [See the numbers](#did-a-second-opinion-help)
 
@@ -51,6 +51,8 @@ The run used seven workers and four probes. The ceiling is a planning limit. Act
 | `review` | Changes across several files | A reader, writer, build and independent review |
 | `adversarial` | Fixes where you want a failing input you can replay | Ask for a counterexample and replay it when a trusted checker is supplied |
 | `contest` | Multiple defensible solutions | Compare two to ten writers and judge distinct passing proposals blind |
+
+Pick the smallest shape that fits the job. Fetch its evidence first with Prefetch's `packet.py --for slice` or `--for job` and name that packet in the job's `context` key, so every agent sees the callers, tests, docs and history. In the first real `build-review` run, Sonnet built a fix to Prefetch and Opus approved it for 26 US cents.
 
 Add `"adversarial": true` to a contest for both checks. Set different instructions, models and effort per stage. A selected change produces `selected.patch` and a summary. The source stays untouched. [Write your own job](skills/datasets-frontier-bare-agents/references/workflows.md)
 
@@ -95,4 +97,4 @@ Only if the earlier `bare-agents` plugin is installed: switch to `datasets-front
 
 Run `python -m pytest -q -rs skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. A good run ends with a line that says `passed` and does not say `failed` or `error`. `-rs` lists each skipped test with its reason. Check those reasons for platform and model requirements.
 
-**2.8.0** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
+**2.8.1** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)

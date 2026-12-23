@@ -254,7 +254,7 @@ The earlier approval covered the earlier run only. Show the user the new plan's
 `ceiling_usd` beside what the earlier run already spent (`reported_usd` and
 `reserved_usd` in its `result.json`), and get a new `APPROVED_USD` before `run`.
 
-- **A stage is reused only if its inputs are identical**: file bytes, request, brief,
+- **A stage is reused only if its inputs are identical**: file bytes, request, brief, context,
   recipe, model, effort, prompt text and the evidence from earlier stages. A
   changed stage is paid again, and so is any later stage that receives different
   evidence. `budget_usd`, `jobs` and `check` can change, and so can a ladder's
@@ -289,6 +289,10 @@ The earlier approval covered the earlier run only. Show the user the new plan's
   it since. Omit the flag after an update to Bare Agents, or when you cannot confirm
   that each alias still names the model it named when the earlier run was made.
 
+**When a check fails, read its log before you blame the writer.** The check can be the one that is wrong.
+Correct it, choose a fresh `output` and add `--reuse`: the writer's paid reply is kept, and only the
+stages after it are paid for.
+
 ## Vary the writers and reviewers
 
 For `contest`, add these optional job keys. Per-stage settings replace defaults.
@@ -310,7 +314,9 @@ never change the reply format. Omit `writers` for two different default prompts.
 
 Use only active roles among `read`, `write`, `review`, `challenge`, `adjudicate`,
 `repair` and `contest`. When a `review` job's request is already precise,
-`"stages": {"read": false}` drops the reader and its probe. A repeated review or challenge inherits its original
+`"stages": {"read": false}` drops the reader and its probe. `build-review` has only `write` and `review`,
+and `read-write` only `read` and `write`. To give the reviewer a stronger model than the builder, set
+`"stages": {"review": {"model": "opus", "budget_usd": 1.0}}`. A repeated review or challenge inherits its original
 settings. Model names and efforts follow [the launcher](commands.md).
 
 ## Climb a model ladder
@@ -383,6 +389,7 @@ The paths below are inside the job's `output` directory.
 - Prefetch writes one numbered `input/packet.md`, `input/src/` and a SHA-256
   manifest. The runner verifies the packet and originals before use. Prefetch
   exclusions and packet limits apply during the run before any paid step. The files together must fit 300,000 bytes, line numbers included. Split a bigger job.
+- A job with `context` also keeps the packet as `context.md`, the text every stage saw.
 - A model reply may contain one JSON object, bare or inside one complete
   Markdown fence with three backticks and either no label or `json`.
   Outside prose and extra objects stop the run. The original reply stays on

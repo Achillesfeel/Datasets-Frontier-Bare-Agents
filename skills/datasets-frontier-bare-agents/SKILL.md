@@ -34,7 +34,7 @@ After each result, ask what a careful engineer would do now. Failed: find out wh
 - Use `run_oneshot.py` to judge a complete [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet without tools.
 - Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools. To give the doer a skill, read [skilled agents](references/skilled-agents.md) first.
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
-- Use `workflow.py` to propose a locally checked patch to known text files. See the [examples](examples/README.md).
+- Use `workflow.py` to propose a locally checked patch to known text files, by a pair or a longer recipe. See the [examples](examples/README.md).
 
 For a change that matters, take the [measured route](references/workflows.md#start-from-a-brief). `brief` and `check` each call a model and step 3 runs the paid job, so confirm that approval covers each of the three before you run it:
 
@@ -81,6 +81,7 @@ python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPRO
 
 - Only `run_oneshot.py` takes `--plan`. Remove it to launch. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan, so its first run is paid.
 - Each launcher takes different flags. Get them from [commands](references/commands.md) before you launch.
+- Put the path of the packet you fetched in a workflow job's `context` key, and check the packet for private data first: every stage sends it to a model.
 - Put the full path to Prefetch's `job_packet.py` in a workflow job's `prefetch` key. `workflow.py` does not search for it. Only `examples/prepare.py` does.
 - Before you launch doers or chains, show the user the model, count, tools and total cost. For a chain, the total is its `--cap-usd`. Doers have no total cap flag: multiply `--budget-usd` by the number of doers, then add one more `--budget-usd` for the probe, which can spend up to a full run's budget.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.

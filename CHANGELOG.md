@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.1
+
+- Every page now covers the two pairs, the job key `context` and Prefetch's one-command fetch: the README, the full guide, the workflow, command and chain pages, and the plugin description. 2.8.0 described them on the skill page and in parts of two reference pages.
+- The guides say what to do when a check is wrong: correct it and add `--reuse`, which keeps the paid build.
+- No script changed, except the version pair the example job maker looks for.
+
 ## 2.8.0
 
 - **New: two pairs in `workflow.py`** for a small, targeted job. `build-review` is one builder and one independent reviewer. `read-write` is one reader and one writer. Each is two calls with no repair. When it stops, `reason` says why.
