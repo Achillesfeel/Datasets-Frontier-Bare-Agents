@@ -15,13 +15,13 @@ python -I -B scripts/calibrate.py
 - Check `battery_saver` and `on_mains` first. Saver mode makes timings misleading.
 - Treat the widths as estimates scaled from one laptop. The script cannot see plan limits, so start at `low`.
 - Write `WORK/task.md` and create the work folders under `WORK`.
-- Put a project name on the first line of `project.key` in each folder. A folder without that file gets its own key, with no warning. Two agents on one project fought over its shared temp files.
+- Put a project name on the first line of `project.key` in each folder. This name is the folder's key, not a password or API key. The [wave launch](#launch-a-bounded-wave) limits how many workers run at once on one key. A folder without that file gets its own key, with no warning, so it is not counted with its project. Two agents on one project fought over its shared temp files.
 
 ## Steps that need authority
 
-- Get approval for every launch, including reruns. The launcher prints its plan, then starts a paid probe without asking.
-- Agree on folders, tools, width and total cap. The total cap is `--budget-usd` times one more than the folder count, because the probe gets a worker's budget.
-- Get approval before exceeding any agreed limit.
+- Ask the user to approve each launch, including reruns, and wait for a yes. An earlier general go-ahead does not count. The launcher prints its plan, then starts a paid probe without asking.
+- Agree with the user on folders, tools, width and total cap. The total cap is `--budget-usd` times one more than the folder count, because the probe gets a worker's budget.
+- Do not exceed any agreed limit until the user says yes.
 - Name only the tools the task needs. Workers use them without prompting, and `Bash` can reach outside the folder. A copied work folder does not stop this.
 
 ## Check one folder first
@@ -59,7 +59,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 - Edit `control.json` while the wave runs. The launcher reads it about once a second.
 - Look for a line such as `control: jobs 2 -> 3`.
 - Lower `jobs` to narrow the wave. Running workers still finish.
-- Fix any control warning promptly. Bad values change nothing, and each distinct warning prints once.
+- Fix a control warning as soon as it prints. A bad value is not applied, so the wave may still be running as before. Until you fix it, do not rely on any change from that edit, including `pause`. Each distinct warning prints only once.
 - Compare completions a minute, not CPU use. Narrow the wave if completions stall or fall.
 
 ## Keep the wave fast

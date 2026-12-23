@@ -54,7 +54,8 @@ def verify(root: Path, originals: dict[str, bytes]):
     base = root.resolve()
     for name, data in originals.items():
         path = base / name
-        same = path.resolve() == path and path.is_file() and path.read_bytes() == data
+        require(path.resolve() == path, f"file is reached through a symlink: {name}")
+        same = path.is_file() and path.read_bytes() == data
         require(same, f"file changed: {name}")
 
 
@@ -271,6 +272,7 @@ def build(job, name, candidate, witness=None):
             bits = origin.stat().st_mode & 0o111
             if bits:
                 path.chmod(path.stat().st_mode & 0o777 | bits)
+    base = src.resolve()  # verify() follows a linked root, so pin where the tree is before the check runs.
     log = src.parent / "check.log"
     # Keep model credentials out of the check's inherited environment.
     keep = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG"}
@@ -306,6 +308,7 @@ def build(job, name, candidate, witness=None):
             finally:
                 if tree:
                     _kernel32().CloseHandle(tree)
+    require(src.resolve() == base, f"check replaced the build folder: {src}")
     verify(src, candidate)
     feedback = {"check_exit": code}
     if witness is None and job.share_check_output and code:

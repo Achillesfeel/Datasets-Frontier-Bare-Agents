@@ -1,7 +1,7 @@
 {
   "name": "datasets-frontier-bare-agents",
   "displayName": "Datasets-Frontier-Bare-Agents",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "Plan Claude readers and workers, compare proposals and check evidence with Prefetch. Choose quick, review, adversarial or contest for a checked patch.",
   "author": {
     "name": "Datasets Frontier"

@@ -34,21 +34,36 @@ Correct patches followed the user's own words. Drafts nobody read gave 14 of 48 
 - `review` adds a reader and independent review.
 - `adversarial` also seeks an input that breaks the proposal.
 - `contest` compares several writers. Add `"adversarial": true` to challenge their proposals.
+- `gated` runs a model `ladder` behind a check you have read.
 - Set `stages` or `writers` to vary models, effort, budgets or instructions.
 
 ## Plan, then launch
 
-Run examples from this skill folder. Replace `WORK` with the full path to a job folder outside it.
+Run examples from this skill folder. Replace `WORK` with the full path to a job folder outside it. Use `python3` if `python` is not found.
+
+Set up the files first:
+
+- `steps.md` is the prompt you write for the agent.
+- `packet.md` stands for the packet Prefetch wrote. Use that file's real path.
+- `JOB.json` is the workflow job file you write. Read [workflows](references/workflows.md) for its keys and for the `brief` and `check` commands.
+
+Plan for free:
 
 ```sh
 python -I -B "scripts/run_oneshot.py" --prompt-file "WORK/steps.md" --packet "WORK/packet.md" --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
 python -I -B "scripts/workflow.py" plan "WORK/JOB.json"
+```
+
+The next command spends money. Replace `APPROVED_USD` with the total the user approved. Never choose it yourself.
+
+```sh
 python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPROVED_USD
 ```
 
-- Only `run_oneshot.py` takes `--plan`. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan. Add launch flags from [commands](references/commands.md).
-- A workflow job names Prefetch's `job_packet.py` in its `prefetch` key. Only `examples/prepare.py` searches for a sibling clone or matching install.
-- For doers and chains, show the model, count, tools and cap first.
+- Only `run_oneshot.py` takes `--plan`. Remove it to launch. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan, so its first run is paid.
+- Each launcher takes different flags. Get them from [commands](references/commands.md) before you launch.
+- Put the full path to Prefetch's `job_packet.py` in a workflow job's `prefetch` key. `workflow.py` does not search for it. Only `examples/prepare.py` does.
+- Before you launch doers or chains, show the user the model, count, tools and total cost. For a chain, the total is its `--cap-usd`. Doers have no total cap flag: multiply `--budget-usd` by the number of doers, then add the probe cost.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.
 - Ask only for missing facts that block the work.
 - Allow a nominal 5 US cents per one-shot batch for its probe, not per agent. Doers probe separately.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan or run a Prefetch-backed workflow. Produces a proposed patch only.
+"""Plan or run a Prefetch-backed workflow. Writes a draft or a proposed patch. Never applies it.
 
 Use brief to draft a targeted brief from a vague request.
 Use check to draft an acceptance check from the confirmed brief. It never runs the draft.
@@ -136,12 +136,19 @@ ONE_FUNCTION = (
     f"Otherwise return only that one function: Python code that starts with {CHECK_FUNCTION}: with no prose and no code fence. "
     "Put every import and helper inside it. Nothing may stand beside it."
 )
+# Changes to the check instructions when the job goes on with a brief that still holds guesses.
+UNSETTLED = (
+    ("confirmed brief", "brief"),
+    ("every Must hold line", "every confirmed Must hold line"),
+    ("at least two Keep behaviours", "at least two confirmed Keep behaviours (all of them if fewer)"),
+)
 # Written above the model's function, so the draft is one script the user can read and run.
 LOADER = '''"""Acceptance check. Run it from the folder that holds the job's files. Exit 0 is a pass, 1 a failure.
 
 workflow.py wrote the loader and the last two lines. The model wrote only what stands between them.
 """
 import importlib
+import importlib.machinery
 import importlib.util
 import os
 import sys
@@ -160,6 +167,18 @@ def _line(error):
     return f"{type(error).__name__}: " + " ".join(str(error).split())
 
 
+def _standard(name):
+    """True for a standard library name. Python 3.9 has no list of them, so look in the library's own folders."""
+    if hasattr(sys, "stdlib_module_names"):
+        return name in sys.stdlib_module_names
+    library = os.path.dirname(os.__file__)
+    folders = [library, os.path.join(library, "lib-dynload"), os.path.join(sys.base_exec_prefix, "DLLs")]
+    if name in sys.builtin_module_names:
+        return True
+    # The list in later versions leaves out Python's own test package.
+    return name != "test" and importlib.machinery.PathFinder.find_spec(name, folders) is not None
+
+
 def _load(file):
     """Load one file by path. A module that another one already imported is used as it is."""
     *folders, leaf = file[:-3].split("/")
@@ -175,7 +194,7 @@ def _load(file):
     spec = importlib.util.spec_from_file_location(name, _PATHS[file])
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
-    if folders and leaf not in sys.stdlib_module_names:
+    if folders and not _standard(leaf):
         sys.modules.setdefault(leaf, module)  # A neighbour may import it by its short name.
     spec.loader.exec_module(module)
     if parent:
@@ -241,6 +260,13 @@ CANNOT_RUN = re.compile(
     rb"|^(?:[^\"'\n:]*(?:\.sh|/sh|/dash)|sh|dash): \d+: [^\"'\n:]+: not found\r?$",
     re.I | re.M,
 )
+# All that the macOS /usr/bin/python3 stub prints when the developer tools are missing. It exits 1 without starting Python.
+MAC_STUB = re.compile(
+    rb"\s*(?:xcrun: error: invalid active developer path[^\n]*"
+    rb"|xcode-select: (?:note|error): no developer tools were found[^\n]*"
+    rb"(?:\nIf developer tools are located at [^\n]*)?(?:\nSee `man xcode-select` [^\n]*)?)\s*",
+    re.I,
+)
 
 
 def python_script(args):
@@ -278,7 +304,8 @@ def witnessed(code, log):
 
 def cannot_run(code, log, check=()):
     """True when the check itself never started: a shell's not-found or not-executable exit, or an interpreter
-    that could not open the check script. A command missing inside a shell script counts too. Any other check that ran
+    that could not open the check script or is only the macOS install stub. A command missing inside a shell script
+    counts too. Any other check that ran
     and failed is a normal failing baseline."""
     if code in (126, 127, 9009):
         return True
@@ -290,6 +317,9 @@ def cannot_run(code, log, check=()):
         return False
     if not code:
         return False
+    # Only the stub itself, with nothing else in the log. After any other output, a tool the check called was missing.
+    if sys.platform == "darwin" and check[:1] == ["/usr/bin/python3"] and MAC_STUB.fullmatch(tail):
+        return True
     python = bool(check) and re.fullmatch(PYTHON, os.fsencode(Path(check[0]).name), re.I)
     script = python_script(check[1:]) if python else ""
     if script is None:
@@ -299,6 +329,17 @@ def cannot_run(code, log, check=()):
         name = Path(script).name  # The log's encoding is unknown, so a non-ASCII name is not compared.
         return any(m[1] and (not name.isascii() or name.encode() in m[1]) for m in CANNOT_RUN.finditer(tail))
     return bool(CANNOT_RUN.search(tail))
+
+
+def killed_by(status):
+    """A note for reports that names the signal behind a negative POSIX return code, "" for any other status.
+    Not for stored failures or prompts: --reuse compares those byte for byte."""
+    if type(status) is not int or status >= 0 or status == TIMED_OUT:
+        return ""
+    try:
+        return f" (killed by {signal.Signals(-status).name})"
+    except ValueError:  # Not a signal here, so claim nothing.
+        return ""
 
 
 def unfence(text):
@@ -724,7 +765,18 @@ def prompt(job, role):
         form = EVIDENCE
     else:
         form = JUDGE if role == "contest" else FORMAT
+        if role == "read":  # Later stages work from the reader's reason, so do not ask for a brief one.
+            form = form.replace("brief reason", "requirements and risks, or the missing evidence")
     confirmed = [] if job.brief is None else ["Targeted brief, confirmed by the user:", job.brief]
+    if confirmed and job.unconfirmed:
+        for old, new in UNSETTLED:
+            task, form = task.replace(old, new), form.replace(old, new)
+        # Name the lines, so the model need not work out which endings count as a guess.
+        confirmed[0] = (
+            "Targeted brief. The user has NOT confirmed these lines of it: "
+            + json.dumps(guess_lines(job.brief), ensure_ascii=False)
+            + ". They are guesses, not requirements. Follow one only where the request itself asks for it. The brief:"
+        )
     return "\n".join(
         [
             f"Stage: {role}",
@@ -1039,8 +1091,28 @@ class Run:
     def account(self, wave, batch, names, model, budget, code):
         """Read the one-shot ledger even on launcher failure. Reserve unreported calls."""
         folder = self.out / wave / str(batch) / "answers"
-        probes = receipts(folder / "probes.jsonl")
-        rows = receipts(folder / "results.jsonl")
+        try:
+            probes = receipts(folder / "probes.jsonl")
+            rows = receipts(folder / "results.jsonl")
+        except OSError:
+            # The receipts cannot be read, so any of these calls may have spent. Reserve the whole batch.
+            for name, limit in [("probe", PROBE), *((n, budget) for n in names)]:
+                self.reserved += limit
+                self.calls.append(
+                    dict(
+                        stage=wave,
+                        batch=batch,
+                        name=name,
+                        model=model,
+                        ok=False,
+                        missing=True,
+                        cost_usd=None,
+                        input_tokens=None,
+                        output_tokens=None,
+                        reserved_usd=float(limit),
+                    )
+                )
+            raise
         by_name, extra = {name: [] for name in names}, []
         for row in rows:
             by_name.get(Path(str(row.get("packet", ""))).stem, extra).append(row)
@@ -1080,7 +1152,8 @@ class Run:
             )
         if code:
             raise Stop(
-                f"{wave}/{batch} launcher exit {code}. See launch.log", code if code in (11, 12) else 4
+                f"{wave}/{batch} launcher exit {code}{killed_by(code)}. See launch.log",
+                code if code in (11, 12) else 4,
             )
         require(
             len(probes) == 1
@@ -1172,8 +1245,8 @@ class Run:
                     # The batch may have spent already. Record its receipts and reserve the rest.
                     try:
                         self.account(wave, batch, names, model, money(usd), 130)
-                    except Stop:
-                        pass
+                    except (Stop, OSError):
+                        pass  # account() has already recorded or reserved the whole batch.
                     raise
                 event["exit"] = proc.returncode
                 self.account(wave, batch, names, model, money(usd), proc.returncode)
@@ -1234,7 +1307,9 @@ class Run:
                 code = witnessed(code, self.out / "builds" / ("witness-" + name) / "check.log")
                 candidate["witness_exit"] = event["exit"] = code
                 if code not in (0, 1) or (clear and code == 0):
-                    why = "exit 1 without a last line WITNESS: MATCH" if code == "no match line" else f"exit {code}"
+                    why = f"exit {code}{killed_by(code)}"
+                    if code == "no match line":
+                        why = "exit 1 without a last line WITNESS: MATCH"
                     raise Stop(f"witness blocked {name}, {why}", 6)
                 candidate["eligible"] = code == 1
             elif clear:
@@ -1312,7 +1387,7 @@ class Run:
         if self.job.ladder:
             self.baseline = code
         if cannot_run(code, self.out / "builds" / name / "check.log", self.job.check):
-            raise Stop(f"the check cannot run on the untouched files (exit {code}); fix the check before paying for a writer")
+            raise Stop(f"the check cannot run on the untouched files (exit {code}{killed_by(code)}); fix the check before paying for a writer")
         return feedback
 
     def already_met(self, reader):
@@ -1324,7 +1399,8 @@ class Run:
             feedback, found = None, "timed out"
         else:
             found = "timed out" if feedback["check_exit"] == TIMED_OUT else f"exited {feedback['check_exit']}"
-        claim = f"The reader said no change is needed. The check {found} on the untouched files"
+        note = killed_by(feedback["check_exit"]) if feedback else ""
+        claim = f"The reader said no change is needed. The check {found}{note} on the untouched files"
         # The next stage can still stop at its load check, so the notes say what was needed, not what ran.
         if not feedback or feedback["check_exit"]:
             self.reader_note = f"{claim}, so that verdict was overruled and a writer was needed."
@@ -1354,6 +1430,11 @@ class Run:
             return
         name = min(choices, key=lambda n: bool(self.candidates[n]["build"]["check_exit"]))
         self.stages.append(dict(stage="repair_source", name=name))
+        if name == "reader":  # The note was written before the review, when no writer was needed.
+            self.reader_note = self.reader_note.replace(
+                "no writer was called and that verdict needed a review",
+                "that verdict needed a review. It did not hold, so a repair was needed",
+            )
         self.evaluate(self.ask("repair", {"retry": self.candidates[name]}), retry=True)
 
     def attempt(self, name, reply, fault=None):
@@ -1388,7 +1469,7 @@ class Run:
         return candidate["eligible"]
 
     def climb(self):
-        """Pay for the next rung only after the previous proposal failed the check."""
+        """Pay for the next rung only after the previous one failed: a bad reply, invalid edits, a timeout or a failed check."""
         failed = None
         for _, wave, name in self.job.ladder:
             if failed:
@@ -1435,7 +1516,9 @@ class Run:
         put(self.out / DRAFTS["brief"], text + "\n")
         count = len(guess_lines(text))
         marked = f"{count} line{' ends' if count == 1 else 's end'} with a question mark"
-        reason = f"Draft written. Nothing else ran. {marked}. Each must be corrected or confirmed before the brief can be used."
+        reason = f"Draft written. Nothing else ran. {marked}."
+        if count:
+            reason += " Each must be corrected or confirmed before the brief can be used."
         return 0, reason, "draft"
 
     def draft_check(self):
@@ -1628,7 +1711,7 @@ class Run:
                 + ", paid by an earlier run and not counted above.",
             ]
         if self.baseline is not None:
-            found = "timed out" if self.baseline == TIMED_OUT else f"exited {self.baseline}"
+            found = "timed out" if self.baseline == TIMED_OUT else f"exited {self.baseline}{killed_by(self.baseline)}"
             lines += ["", f"The check {found} on the untouched files before any paid call."]
             if not self.baseline and verdict in ("fix", "unchanged"):
                 lines.append(
@@ -1641,6 +1724,7 @@ class Run:
                 outcome = r["outcome"].capitalize() + (" (reused reply)" if r.get("reused") else "")
                 if "failure" in r:
                     outcome += ": " + summary_text(r["failure"])
+                    outcome += killed_by(self.candidates[r["name"]].get("build", {}).get("check_exit"))
                 lines.append(
                     f"| {r['rung']} | {summary_text(r['model'])} | {outcome} "
                     f"| {r['reported_usd']:.6f} | {r['reserved_usd']:.6f} |"
@@ -1662,7 +1746,7 @@ class Run:
             if status == TIMED_OUT:
                 outcome = "Timed out"
             elif status is not None:
-                outcome = "Passed" if status == 0 else f"Exit {status}"
+                outcome = "Passed" if status == 0 else f"Exit {status}{killed_by(status)}"
                 if stage == "witness":
                     outcome = {0: "Mismatch reproduced", 1: "Match verified"}.get(status, outcome)
             elif event.get("reused"):

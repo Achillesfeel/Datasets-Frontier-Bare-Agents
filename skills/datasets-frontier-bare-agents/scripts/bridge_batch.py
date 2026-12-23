@@ -3,11 +3,12 @@
 A doer granted Write and Bash writes its questions into one JSON file, runs this once, and reads one answer.
 Every request is one the bridge itself takes, and gets the answer `bridge.py` would print for it.
 
-  python bridge_batch.py --bridge BRIDGE INDEX REQUESTS.json
+  python3 bridge_batch.py --bridge BRIDGE INDEX REQUESTS.json
+On Windows, type `python` in place of `python3`, here and in the examples.
 
 Examples:
-  python bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "LANE/index" asks.json
-  python bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "LANE/index" asks.json > answers.md
+  python3 bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "LANE/index" asks.json
+  python3 bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "LANE/index" asks.json > answers.md
 INDEX is the full path to the `index` folder inside a Prefetch lane (the one holding LIVE.json); keep the lane
 outside the project.
 
@@ -31,9 +32,11 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import secrets
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -117,18 +120,25 @@ def shown(do, p, out):
 
 
 def in_process(mod, index, do, p):
-    said = io.StringIO()
+    said, err = io.StringIO(), io.StringIO()
     try:
-        with contextlib.redirect_stdout(said):
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(err):
             out = mod.call(index, "/" + do, p)
         return "\n".join(shown(do, p, out)) + "\n"
     except SystemExit as exc:
+        # The reason may be on standard output, on standard error, or be the exit code itself.
+        why = (said.getvalue().strip() or " ".join(err.getvalue().split())[-300:]
+               or (exc.code if isinstance(exc.code, str) else ""))
         if exc.code == 3:
-            raise NotLive(said.getvalue().strip())
-        raise Refused(f"the holder refused: {' '.join(said.getvalue().split())[:300]}")
-    except (OSError, LookupError, AttributeError) as exc:
-        # bridge.py would exit 1 here and by_process would refuse it; one line cannot forge a part.
+            raise NotLive(why)
+        raise Refused(f"the holder refused: {' '.join(why.split())[:300]}")
+    except (urllib.error.HTTPError, LookupError, AttributeError) as exc:
+        # The holder did answer (an HTTPError is an OSError too), so only this request is refused.
         raise Refused(f"the bridge failed: {type(exc).__name__}: {' '.join(str(exc).split())[:300]}") from None
+    except OSError as exc:  # the holder cannot be reached, so the requests after this one would fail too
+        raise NotLive(f"{type(exc).__name__}: {' '.join(str(exc).split())}") from None
+    finally:
+        sys.stderr.write(err.getvalue())  # the bridge's own warnings still reach standard error
 
 
 def by_process(bridge, index, do, p):
@@ -139,9 +149,9 @@ def by_process(bridge, index, do, p):
             "copies": [p.get("path")]}[do]
     try:
         r = subprocess.run([sys.executable, "-I", "-B", str(bridge), str(index), do, *args], capture_output=True,
-                           timeout=600, stdin=subprocess.DEVNULL, check=False)
-    except subprocess.TimeoutExpired:
-        raise Refused("the bridge did not answer in 600 seconds") from None
+                           timeout=660, stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:  # longer than bridge.py's own 600, so a hung holder: stop, do not wait again
+        raise NotLive("the bridge did not answer in 660 seconds") from None
     except OSError as exc:  # for one, a request too long for a command line
         raise Refused(f"the bridge could not be started: {' '.join(str(exc).split())[:300]}") from None
     text = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
@@ -149,6 +159,9 @@ def by_process(bridge, index, do, p):
     why = text.strip()[:300] or " ".join(r.stderr.decode("utf-8", "replace").split())[-300:]
     if r.returncode == 3:
         raise NotLive(why)
+    last = (r.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
+    if r.returncode == 1 and re.match(r"(?:\w+\.)*(?:TimeoutError|timeout|Connection\w*Error|RemoteDisconnected|URLError)(?::|$)", last):
+        raise NotLive(why)  # an older bridge.py ends this way when the holder is gone or hangs: the next request would too
     if r.returncode != 0:
         raise Refused(f"the bridge exited {r.returncode}: {' '.join(why.split())}")
     return text
@@ -187,7 +200,8 @@ def main(argv=None):
             text = in_process(mod, a.index, verb, p) if mod else by_process(a.bridge, a.index, verb, p)
         except NotLive as exc:
             print("\n".join(parts))
-            print(f"bridge_batch: the live index {a.index} is not live, at request {n}: {str(exc)[:300]}",
+            why = " ".join(str(exc).split())[:300]  # the bridge's standard output may be many lines
+            print(f"bridge_batch: the live index {a.index} is not live, at request {n}: {why}",
                   file=sys.stderr)
             return 3
         except (Refused, ValueError, TypeError) as exc:

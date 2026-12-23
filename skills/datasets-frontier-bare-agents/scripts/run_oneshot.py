@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -282,7 +283,10 @@ def packet_list(packet: list[str] | None, packets_dir: str | None, glob: str, ou
     sources = [p for p in found if not output_name(p)]
     if not sources:
         return found
-    out = (Path(out_dir) if out_dir else sources[0].parent / "answers").resolve()
+    # the default out dir is beside the first packet kept, which may itself be named like an output
+    first = next(p for p in found if not (output_name(p) and (
+        p.parent.name == "answers" or all((p.parent / log).is_file() for log in logs))))
+    out = (Path(out_dir) if out_dir else first.parent / "answers").resolve()
 
     def in_out(folder: Path) -> bool:
         if folder.resolve() == out:
@@ -303,19 +307,34 @@ def is_utf16(path: Path) -> bool:
         return f.read(2) in (b"\xff\xfe", b"\xfe\xff")
 
 
-def answer_names(packets: list[Path]) -> dict[Path, str]:
+def answer_names(packets: list[Path], out_dir: Path | None = None) -> dict[Path, str]:
     """One answer file name per packet. Two packets with the same file name in different folders would
-    overwrite each other, so those get their folder's name in front; any name still taken gets a number."""
+    overwrite each other, so those get their folder's name in front; any name still taken gets a number.
+    A name whose file in out_dir is itself a packet of this run counts as taken."""
     stems = [p.stem for p in packets]
     names, taken = {}, set()
 
     def key(name: str) -> str:   # macOS holds names that differ only by case or by composed/decomposed form as one file
         return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
+    inputs: dict[str, list[Path]] = {}
+    for p in packets if out_dir else []:
+        real = p.resolve()
+        inputs.setdefault(key(real.name), []).append(real)
+
+    def is_packet(path: Path) -> bool:   # resolve() keeps the typed spelling on macOS; a hard link under another name is not the packet
+        try:
+            real = path.resolve()
+            return any(real == p or (real.samefile(p) and real.parent.samefile(p.parent))
+                       for p in inputs.get(key(real.name), []))
+        except (OSError, RuntimeError):   # nothing is there yet, or a symlink loop
+            return False
+
     for p in packets:
         base = p.stem if stems.count(p.stem) == 1 else f"{p.parent.name}-{p.stem}"
         name, n = base, 1
-        while key(name) in taken:
+        while key(name) in taken or (out_dir and any(
+                is_packet(out_dir / (name + end)) for end in (".answer.md", ".recovered.json"))):
             n += 1
             name = f"{base}-{n}"
         taken.add(key(name))
@@ -485,9 +504,20 @@ def packet_inputs(ap, a):
         ap.error("grouped questions return an array. Use the generated steps without --contract, then questions.py check")
     if len({p.resolve() for p in packets}) != len(packets):
         ap.error("duplicate packet path, give each packet once")
-    missing = [str(p) for p in packets if not p.is_file()]
+    missing = [str(p) for p in packets if not p.exists()]
     if missing:
         ap.error(f"no such packet: {', '.join(missing)}")
+    irregular = [str(p) for p in packets if not p.is_file()]
+    if irregular:
+        ap.error("not a regular file (pipes and /dev/stdin are not supported; write the packet to a file): "
+                 + ", ".join(irregular))
+    try:   # macOS resolve() keeps the case and Unicode form that was typed: ask the file system which file it is
+        stats = [p.stat() for p in packets]
+    except OSError as exc:
+        ap.error(str(exc))
+    single = [(s.st_dev, s.st_ino) for s in stats if s.st_ino and s.st_nlink == 1]   # hard links are separate packets, as before
+    if len(set(single)) != len(single):
+        ap.error("duplicate packet path, give each packet once")
     for path in packets:
         try:
             if is_utf16(path):
@@ -580,10 +610,19 @@ def launch(a, packets, steps, jobs, ceiling):
     out_dir = Path(a.out_dir) if a.out_dir else packets[0].parent / "answers"
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
+        # in a shared folder such as /tmp (sticky, writable by all) another user may have planted `answers`, or a link by that name
+        if (not a.out_dir and hasattr(os, "getuid") and packets[0].parent.stat().st_mode & 0o1002 == 0o1002
+                and out_dir.lstat().st_uid != os.getuid()):
+            raise PermissionError("it belongs to another user")
+        # mkdir accepts an existing folder that cannot be written to: find out before the probe is paid for
+        trial = out_dir / f".write-test-{uuid.uuid4().hex}"
+        trial.open("x", encoding="utf-8").close()
+        trial.unlink()
+        (out_dir / "probes.jsonl").open("a", encoding="utf-8").close()
     except OSError as exc:
-        print(f"run_oneshot: cannot use {out_dir}: {exc}", file=sys.stderr)
+        print(f"run_oneshot: cannot use {out_dir}: {exc.strerror or exc}; pass --out-dir to choose another folder", file=sys.stderr)
         return 2
-    names = answer_names(packets)
+    names = answer_names(packets, out_dir)
     env = bare.worker_env(a.pass_env)
     env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(a.max_output_tokens)
     cmd = oneshot_cmd(a.model, a.budget_usd, a.effort, CONTRACT_SYSTEM if a.contract else DEFAULT_SYSTEM)
@@ -627,7 +666,12 @@ def launch(a, packets, steps, jobs, ceiling):
         try:   # an earlier run's files must not pass for this run's answer
             for old in (out, recovered_path(out)):
                 if not limited and old.resolve() not in inputs:   # never delete a packet of this run, or the answer of a packet not started
-                    old.unlink(missing_ok=True)
+                    try:
+                        old.unlink(missing_ok=True)
+                    except OSError:
+                        if old.is_dir() and not old.is_symlink():   # macOS says only "Operation not permitted"
+                            raise OSError(f"a directory is in the way at {old}") from None
+                        raise
         except OSError as exc:
             problem += ("; " if problem else "") + f"cannot clear the earlier answer: {exc}"
         if problem:   # still one row, so "rerun the rows with ok false" needs no hand work

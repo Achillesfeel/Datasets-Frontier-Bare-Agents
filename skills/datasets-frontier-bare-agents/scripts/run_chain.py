@@ -190,7 +190,12 @@ def swap(p, data):
             shutil.copymode(p, temp)
         temp.replace(p)
     finally:
-        temp.unlink(missing_ok=True)
+        # copymode may have made the temp read-only, and Windows will not delete a read-only file.
+        # A failed cleanup must not hide the error that brought us here.
+        with contextlib.suppress(OSError):
+            temp.chmod(0o600)
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
 
 
 def dump(p, o):

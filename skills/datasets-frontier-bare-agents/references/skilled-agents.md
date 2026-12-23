@@ -89,7 +89,7 @@ Run more jobs only after all five pass. Name each folder after `--dirs`, with a 
 |---|---|
 |2|Bad arguments, missing `SKILL.md` or overlapping folders|
 |4|Unreadable prompt file|
-|5|Missing or nested job, a `.claude` that is a link, unconfirmed count, missing CLI or unlisted skill|
+|5|Missing or nested job, a `.claude` that is a link, more than 10 folders without the exact `--confirm-count`, missing Claude Code CLI or unlisted skill|
 |10|A worker failed, timed out or ended on a refusal|
 |11|Usage limit reached|
 |12|Probe failed or start-up load exceeded 15,000 tokens|

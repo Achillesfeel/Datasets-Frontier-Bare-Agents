@@ -12,12 +12,14 @@ Those numbers are for one measured machine (a laptop with 16 logical processors 
 runs: a doer's shell call took about 10 seconds with one or two agents running, 14 to 15 with three to ten, 22 with
 eleven to twenty and 48 above twenty, while reading and writing files did not slow at all. Above twenty side by
 side, one start in forty got no answer; at twenty or fewer, none did. They are scaled to this machine's
-processors, capped by free memory (about 300 MB an agent) and lowered when the probe shows throttling. Where a
-container, control group or CPU affinity allows this process less than the machine has, the allowance is used.
+processors, capped by free memory (about 300 MB an agent) and lowered when the probe shows throttling. On Linux,
+where a container, control group or CPU affinity allows this process less than the machine has, the allowance is
+used. On Windows and macOS such limits are not read: if one applies, choose a lower --jobs yourself.
 
 Usage:
   calibrate.py                    print the reading and the three settings as JSON
   calibrate.py --volume middle    print only the number for that setting (for --jobs); add --kind no-tools for one-shots
+                                  (at most 16, the most one launch takes; a note on stderr says when the setting is higher)
   calibrate.py --no-probe         skip the timed probe (about 6 seconds)
 The plan's usage limit is not something this script can see: start at low on a new plan and widen from there.
 """
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import functools
 import json
 import multiprocessing as mp
 import os
@@ -36,7 +39,7 @@ import time
 EXAMPLE = {"logical_processors": 16, "doers": {"low": 5, "middle": 10, "upper": 16}, "no_tools": {"low": 6, "middle": 16, "upper": 20}}
 PER_AGENT_MB = 300          # measured: about a third of a core and 300 MB for one agent
 SPARE_MB = 2000             # memory left alone for everything else
-LAUNCHER_LIMIT = 16         # --jobs goes to 16; above that, split the folders over two launches
+LAUNCHER_LIMIT = 16         # --jobs goes to 16; above that, split the folders over two or more launches
 PROBE_SECONDS = 1.5
 WINDOWS_POOL_LIMIT = 60     # Windows waits on at most 63 handles at once, and the pool needs a few besides its workers
 MEMINFO = PROC_MEMINFO = Path("/proc/meminfo")
@@ -45,7 +48,7 @@ SYSFS = Path("/sys")
 POWER_SUPPLY = SYSFS / "class/power_supply"
 PLATFORM_PROFILE = SYSFS / "firmware/acpi/platform_profile"
 # Compared at run time to see an override: building a Path fails while a test on Windows has os.name set to posix.
-_DEFAULT_PATHS = {"meminfo": PROC_MEMINFO, "supplies": POWER_SUPPLY, "profile": PLATFORM_PROFILE}
+_DEFAULT_PATHS = {"meminfo": PROC_MEMINFO, "sysfs": SYSFS, "supplies": POWER_SUPPLY, "profile": PLATFORM_PROFILE}
 
 
 def linux_memory(path: Path) -> tuple[int, int | None] | None:
@@ -205,14 +208,36 @@ def group_limits() -> tuple[int | None, int | None]:
     return min(processors, default=None), min(free, default=None)
 
 
+@functools.lru_cache(maxsize=None)      # --volume asks twice in one run
+def mac_power() -> dict:
+    """Read mains and Low Power Mode from pmset on macOS. Anything pmset does not say stays unknown."""
+    def said(*args):
+        done = subprocess.run(["/usr/bin/pmset", *args], capture_output=True, text=True, timeout=5)
+        return done.stdout.lower() if done.returncode == 0 else ""
+
+    mains = saver = None
+    try:
+        source = said("-g", "batt").partition("\n")[0]
+        mains = True if "'ac power'" in source else False if "'battery power'" in source else None
+        for line in said("-g").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] in ("lowpowermode", "powermode") and parts[1] in ("0", "1", "2"):
+                saver = bool(saver) or parts[1] == "1"      # powermode: 0 automatic, 1 low power, 2 high power
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass        # a missing or hanging pmset is not asked again
+    return {"on_mains": mains, "battery_saver": saver}
+
+
 def power() -> dict:
-    """Read power and saver signals on Linux and Windows. Missing signals stay unknown."""
+    """Read power and saver signals on Linux, macOS and Windows. Missing signals stay unknown."""
     if os.name != "nt" or sys.platform.startswith("linux"):
         own_paths = {}
         if POWER_SUPPLY != _DEFAULT_PATHS["supplies"]:
             own_paths["supplies_dir"] = POWER_SUPPLY
         if PLATFORM_PROFILE != _DEFAULT_PATHS["profile"]:
             own_paths["profile_file"] = PLATFORM_PROFILE
+        if sys.platform == "darwin" and not own_paths and SYSFS == _DEFAULT_PATHS["sysfs"]:
+            return mac_power()      # an overridden source must not be mixed with this machine's own signals
         return linux_power(SYSFS, **own_paths)
 
     class Status(ctypes.Structure):
@@ -244,6 +269,12 @@ def probe(cores: int) -> dict:
     return {"speed_up_with_all_cores": round(scale, 1), "share_kept_per_core": round(scale / workers, 2)}
 
 
+def launches(agents: int) -> str:
+    """How many launches it takes to run this many agents at once, in words for a note."""
+    count = -(-agents // LAUNCHER_LIMIT)
+    return "two launches" if count == 2 else f"{count} launches"
+
+
 def settings(cores: int, avail_mb: int | None, share_kept: float | None, saver: bool | None, kind: str = "doers") -> tuple[dict, list[str]]:
     """The three settings for this machine and this kind of agent, and the reasons any were lowered."""
     notes, factor = [], cores / EXAMPLE["logical_processors"]
@@ -261,8 +292,9 @@ def settings(cores: int, avail_mb: int | None, share_kept: float | None, saver: 
             out = {k: min(v, cap) for k, v in out.items()}
     out["low"] = min(out["low"], out["middle"])
     out["middle"] = min(out["middle"], out["upper"])
-    if out["upper"] > LAUNCHER_LIMIT:
-        notes.append(f"One launch runs at most {LAUNCHER_LIMIT} at once: for upper, split the folders over two launches.")
+    over = [f"{k} ({v}) over {launches(v)}" for k, v in out.items() if v > LAUNCHER_LIMIT]
+    if over:
+        notes.append(f"One launch runs at most {LAUNCHER_LIMIT} at once. For {kind.replace('_', '-')}, split the folders: {', '.join(over)}.")
     return out, notes
 
 
@@ -312,7 +344,11 @@ def main(argv: list[str] | None = None) -> int:
     r = reading(not a.no_probe and not (a.volume and power()["battery_saver"]))
     if a.volume:
         chosen = r["agents_at_once" if a.kind == "doers" else "no_tools_at_once"]
-        print(min(chosen[a.volume], LAUNCHER_LIMIT))   # every launcher refuses --jobs above LAUNCHER_LIMIT
+        agents = chosen[a.volume]
+        print(min(agents, LAUNCHER_LIMIT))   # every launcher refuses --jobs above LAUNCHER_LIMIT
+        if agents > LAUNCHER_LIMIT:
+            print(f"The {a.volume} setting for {a.kind} is {agents}, but one launch runs at most {LAUNCHER_LIMIT} at once: "
+                  f"split the folders over {launches(agents)}, with their --jobs adding up to {agents}.", file=sys.stderr)
     else:
         print(json.dumps(r, indent=1))
     return 0

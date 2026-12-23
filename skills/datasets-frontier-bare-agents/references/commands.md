@@ -75,7 +75,7 @@ A limit far above these only lengthens the wait when an agent hangs: 42 recorded
 
 ## Run one-shot agents
 
-One-shots get one prompt and one packet without tools. The launcher requests one turn. Check the actual receipt for provider continuations.
+One-shots get one prompt and one packet without tools. The launcher requests one turn, but a reply can use more.
 
 ```sh
 python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packets-dir "WORK/packets" --glob "*.md" --out-dir "WORK/answers" --model haiku --jobs 3 --budget-usd 0.50 --cap-usd 1.55 --contract --plan
@@ -262,7 +262,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 | 12 | The probe failed or loaded too much | Fix the login or find the extra context |
 | 129 or 143 | A hang-up or stop signal ended a doer launch on Linux or macOS | Check rows, then run unfinished folders |
 
-- No launcher here has `--resume`. List unfinished packets or folders yourself.
+- No launcher here has `--resume`. List unfinished packets or folders yourself. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
 - Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
 - Every rerun starts another paid probe and needs room in the approved budget.
 - `calibrate.py` exits 0, or 2 for a bad option.

@@ -1,5 +1,57 @@
 # Changelog
 
+## 2.7.1
+
+- When a finished batch's receipts cannot be read, the workflow report now lists its load probe and every worker as unknown costs and reserves their full budget, instead of leaving them out.
+- A third pass settled the fixes a reviewer had sent back and every open review remark. Each code fix has a test that failed before it.
+
+  <details><summary>The 42 fixes a user can notice</summary>
+
+  - The tool worker launcher now writes result.json and stderr.txt as new files, never through a link, keeps a worker's own file of that name as worker-<name>, and no longer stops the wave when stderr holds a lone surrogate.
+  - When the bridge is loaded in process, `bridge_batch.py` now prints the parts so far and exits 3 if the holder cannot be reached, and keeps a refusal's reason when the bridge gives it on standard error or as its exit message.
+  - The calibrate.py launcher notes now say which kind of agent they are for, name every setting above 16 and give the real number of launches, and --volume says on stderr when it prints less than the full setting.
+  - The calibrate.py help now says that container, control group and CPU affinity limits are read on Linux only, and that on Windows and macOS you should choose a lower --jobs yourself if such a limit applies.
+  - The tool-worker launcher no longer writes result.json or stderr.txt through links a worker left behind, and a timed-out worker's result.json always keeps its timed-out fields.
+  - A worker whose stderr holds a character that cannot be written as UTF-8 no longer stops the whole wave, whether the worker finishes or times out; the character is replaced in stderr.txt.
+  - When a job allows an unconfirmed brief, every stage prompt now names the unconfirmed lines as guesses, and the check drafter is no longer told to assert them.
+  - On Linux and macOS, cleaning up after a finished worker no longer kills an unrelated process group when a new process is found to have taken over the worker's process id.
+  - The usage line and examples of bridge_batch.py now use `python3`, which stock Linux and macOS have, and say to type `python` on Windows.
+  - calibrate.py now reads mains power and Low Power Mode on macOS, so a Mac laptop in Low Power Mode gets halved settings and one on battery gets the plug-in note.
+  - Files reached through a symlink inside the root are now refused with a message that names the symlink instead of claiming the file changed, and a check that replaces its build folder with a link is detected.
+  - run_oneshot.py now refuses a packet file given twice under different letter case or Unicode forms on macOS (unless the file has several hard links), and says when a packet path is not a regular file instead of calling it missing.
+  - run_oneshot.py now checks that the answers folder can be written to, and that a default one in a shared folder such as /tmp is not another user's, before it pays for the load check.
+  - run_oneshot.py no longer deletes or overwrites a packet whose path matches another packet's answer file, even in a different case or Unicode form: that answer gets a numbered name, and a directory blocking an answer path is now reported as such.
+  - A worker whose stderr text cannot be encoded as UTF-8 no longer stops the other workers, whether it exits normally or times out; the characters that cannot be encoded are saved as question marks in stderr.txt.
+  - Drafted acceptance checks now load files in subfolders on Python 3.9, and a job file named like a standard library module still does not replace that module for its neighbours.
+  - On a Mac without the Command Line Tools, a check that uses the /usr/bin/python3 install stub now stops the run before a writer is paid for, instead of counting as a failing baseline.
+  - Run summaries and stop reasons now name the signal when a check, witness or launcher was killed by one, for example "Exit -9 (killed by SIGKILL)".
+  - The example job maker, prepare.py, no longer crashes at startup when the skill is installed close to the filesystem root; it now shows help and asks for --prefetch as documented.
+  - When `bridge_batch.py` runs the bridge as separate processes and one does not answer in time, it now prints the answers it already has and stops with exit code 3 instead of waiting again for every remaining request.
+  - The recipe list in the bare agents skill now includes `gated`, the recipe the measured route recommends.
+  - The chain guide now says reviewers and deciders are counted only for workflows with edits, and that only scheduled deciders must succeed.
+  - The recovery notes in the command guide now point to `--reuse PRIOR_OUTPUT` for continuing a stopped `workflow.py` job.
+  - The model table in the full guide now tells readers to send the wider packet only once, and to send it for `needs_context` answers too, matching the detached orchestrator instructions.
+  - The workflow guide now says that it is the reader's brief, not the user's `brief_file`, that reports a failed check to the writer.
+  - The workflow guide now says that the usable-reply condition for reusing a batch applies only outside `gated`.
+  - The workflow guide now says that the resume ceiling also leaves out the writer after a reader's `unchanged`.
+  - When the Windows taskkill fallback stalls or cannot run, the launcher stops waiting after 15 seconds at most, warns, and still stops the worker itself.
+  - If stopping one worker fails during shutdown, the launcher still stops all the others before it reports the error.
+  - When the live index is not live, bridge_batch.py now gives the bridge's reason on one line of standard error, even if the bridge printed several lines.
+  - On Windows, when `apply` cannot replace a read-only file, it now reports the original error and no longer leaves a `.tmp` file beside it.
+  - With a recursive --glob and no --out-dir, answers and logs left in the default answers folder by an interrupted run are no longer sent as packets when the first packet has a name like an output file.
+  - A user settings file whose hooks.PreToolUse is not a list now gives a warning that no guard hooks from it apply to the workers.
+  - With --skill and a single working folder, the launcher no longer reads and hashes the whole .claude folder before it lists the skills.
+  - A --timeout longer than the platform can wait for is now refused at the start with a usage error.
+  - A --confirm-count that does not match the number of folders now stops the run with exit code 5, even for a small number of folders.
+  - The --help text now says the tool writes a draft or a proposed patch and never applies it.
+  - The reader is now asked for its requirements and risks instead of a brief reason, so --reuse will not match reader stages from runs made before this change.
+  - Ctrl+C now ends a run as interrupted even when the receipts cannot be read, and the whole batch is kept in reserve.
+  - The summary no longer says that no writer was called when the reader's verdict did not hold and a repair was needed.
+  - A drafted brief with no guessed lines no longer gets the message that each one must be corrected or confirmed.
+  - A usage limit is recognised as `RateLimitError` or `too many requests` too. A line number, a duration, a disk quota or an overloaded function no longer counts as one.
+
+  </details>
+
 ## 2.7.0
 
 - **Behaviour change:** run_tool_worker.py no longer reports a tool call as refused when a command ran and failed with text such as an operating system 'Permission denied'; only Claude Code's own refusal records and messages and guard-hook messages count.
@@ -120,11 +172,13 @@
 - SKILL.md gives the measured route for a vague change: a brief the user has corrected, a check drafted by Opus or Sonnet (`check_model`; Haiku could not) for the user to read, then `gated` with a model ladder. Measured on 24 jobs run twice with a simulated user, with `stop_if_baseline_passes` and `share_check_output` set to `true` (both default to `false`): 47 of 48 correct, one stopped, no wrong patch delivered. Nobody read the drafted checks in any measured run. With the draft brief left unread, 48 runs gave 14 correct patches, 30 wrong patches and 4 that stopped without one.
 - `workflow.py plan` and `run` take an opt-in `--reuse PRIOR_OUTPUT`. A rerun into a fresh `output` keeps every finished stage whose inputs are identical (file bytes, request, brief, recipe, model, effort, prompt text and earlier evidence) and pays only for the rest. Reused stages are marked in `result.json` and `SUMMARY.md` and left out of the new cost. If reuse the plan relied on fails at run time, the run stops with exit 4 before paying for that stage.
 - In `review` and `adversarial`, a reader verdict of unchanged now runs the check once on the untouched files at no model cost. If it passes, no writer is called and the verdict goes to the reviewer as candidate `reader`. If it fails, the writer runs and is told what the check found. If it cannot start, the run ends with exit 4 before any writer is paid. The reader's brief reaches every reviewer, and `"stages": {"read": false}` drops the reader in `review`. **Behaviour change:** `selected` can now be `reader`.
-- Every `claude` start, the load-check probe included, is stopped as a whole process tree on `--timeout` or Ctrl+C, also behind an npm `claude.cmd` shim on Windows. A 5 second timeout used to wait 40 seconds for the agent. **Behaviour changes:** a probe that times out on a usage limit exits 11, not 12, and the doer's probe obeys a `--timeout` below 300 seconds. A signal already ignored stays ignored, so a batch under `nohup` outlives its terminal. Tested on Windows. The timeout, Ctrl+C and `nohup` cases have not been run on Linux or macOS yet.
+- On Windows (tested), every `claude` start, the load-check probe included, is stopped as a whole process tree on `--timeout` or Ctrl+C, also behind an npm `claude.cmd` shim. A 5 second timeout used to wait 40 seconds for the agent.
+- **Not yet run on Linux or macOS:** the timeout, Ctrl+C and `nohup` cases. The code is written to stop the whole process tree there too. It leaves a signal that is already ignored as ignored, so a batch under `nohup` should outlive its terminal.
+- **Behaviour changes:** a probe that times out on a usage limit exits 11, not 12. The doer's probe obeys a `--timeout` below 300 seconds.
 - `workflow.py brief` accepts a job without `check`, as `workflow.py check` does. `plan` and `run` still require it.
-- `workflow.py check` treats an `UNDECIDED:` first line as undecided in any case and behind `#`, `*`, backticks or spaces. Such a reply was saved as a check that could pass everything.
+- `workflow.py check` treats an `UNDECIDED:` first line as undecided in any letter case, also behind `#`, `*`, backticks or spaces. Before, such a reply was saved as a check that could pass everything.
 - Shared skill discovery recognises `.claude/settings.json` and `settings.local.json` in any letter case, so folders whose settings hold more than `skillOverrides` are never grouped.
-- `workflow.py check`, `plan` and `run` exit 2 before any model call when a line of `brief_file` still ends with a question mark. The new job key `allow_unconfirmed_brief` set to `true` goes on and records `unconfirmed_brief_lines` in the plan and `result.json`. **Behaviour change: a confirmed brief that keeps such a line is now refused.** `workflow.py brief` says how many lines are marked.
+- `workflow.py check`, `plan` and `run` exit 2 before any model call when a line of `brief_file` ends with a question mark. The mark means the line is a guess. **Behaviour change: a confirmed brief that keeps such a line is now refused.** Confirm or correct the line, then remove the mark. To run with the marks left in, set the new job key `allow_unconfirmed_brief` to `true`. The plan and `result.json` then record `unconfirmed_brief_lines`. `workflow.py brief` says how many lines end with a question mark.
 - A review of every function, one builder and one reviewer for each finding, fixed 60 faults. Each code fix has a test that failed before it.
 
   <details><summary>The 60 fixes</summary>

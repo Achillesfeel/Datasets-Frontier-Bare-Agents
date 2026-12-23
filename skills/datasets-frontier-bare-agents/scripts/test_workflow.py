@@ -1227,7 +1227,9 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
             self.assertEqual(self.cli(command)["unconfirmed_brief_lines"], 2)
         self.assertEqual(self.execute()["unconfirmed_brief_lines"], 2)
         self.assertTrue((self.base / "launched").exists())
-        self.assertIn("confirmed by the user:\nGoal?\n- Another?\n", (self.out / "write/1/steps.md").read_text())
+        steps = (self.out / "write/1/steps.md").read_text()
+        self.assertIn('NOT confirmed these lines of it: ["Goal?", "- Another?"]', steps)
+        self.assertIn("The brief:\nGoal?\n- Another?\n", steps)
         self.job["output"] = "out2"
         self.answers["check/draft"] = SCRIPT
         self.cli("check", "--execute", "--cap-usd", "0.15")
@@ -1263,7 +1265,7 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
                 summary = (self.out / "SUMMARY.md").read_text(encoding="utf8")
                 for text in (printed["reason"], summary):
                     self.assertIn(want, text)
-                    self.assertIn("corrected or confirmed before the brief can be used", text)
+                    (self.assertNotIn if want.startswith("0") else self.assertIn)("corrected or confirmed before the brief can be used", text)
 
     def test_brief_ignores_marks_in_an_older_brief_file(self):
         self.unconfirmed("Goal?")

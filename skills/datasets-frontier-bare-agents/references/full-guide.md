@@ -1,25 +1,26 @@
 # Bare Agents operations
 
-Start with the [short guide](../SKILL.md). Reserve spend against this job's remaining authority. A budget is a ceiling. Plan the smallest meaningful trial before widening it.
+Start with the [short guide](../SKILL.md). Before each launch, add the most it can cost to what this job has already spent. Count the full cap of any agent that is still running or whose cost is unknown. The total must stay within the spend the user approved for this job. A budget is a ceiling, not a target. Plan the smallest trial that can show whether the approach works, before you widen it.
 
 - One known file or a mechanical answer usually needs no worker.
 - A one-shot receives one prompt plus one packet. It gets no tools. The CLI can add turns of its own to finish a long answer. `cost_usd` in the packet's row covers them.
 - A doer works in a fresh folder with the tools it needs and an optional task skill. It can inspect missing context or edit its own copy. The folder is not a sandbox. Keep a way back.
 - A [workflow](workflows.md) requests independent proposals on a Prefetch snapshot and checks them before selection. A [chain](chains.md) passes files through four tiers of one-shots, with a script check between tiers. Neither applies a proposal by itself.
-- Check the packet and account authority before any launch. Keep scopes separate and exclude secrets. Do not infer safe context size from bytes alone. Read command limits in [commands](commands.md).
+- Before any launch, check the packet and check that the user allows this login to be used. Keep scopes separate and exclude secrets. Do not infer safe context size from bytes alone. Read command limits in [commands](commands.md).
 
 ## Checking a finding
 
 Use exact quotations and fresh lines. A quote proves location only. A summary is not evidence. Have one-shots hand back `PICK | path | line | exact words | why`, and let a script confirm every pick before a dearer model sees it. Given a live index, `run_chain.py` confirms every pick this way. Ask the live [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) bridge for one line or pass several requests in one batch.
 
 ```sh
-python -I -B "<prefetch skill>/scripts/bridge.py" "<index>" confirm "<path>" LINE "exact words"
+python -I -B "<prefetch skill>/scripts/bridge.py" "<index>" confirm "<path>" "<line>" "exact words"
 python -I -B scripts/bridge_batch.py --bridge "<prefetch skill>/scripts/bridge.py" "<index>" "<work>/asks.json"
 ```
 
 - Run both from the Bare Agents skill folder. Neither searches for Prefetch.
 - `<prefetch skill>` is the full path to `skills/datasets-frontier-prefetch` in a Prefetch clone or installed copy.
 - `<index>` is the full path to `LANE/index`, made by Prefetch's `lane.py open`. `<path>` is relative to the folder that lane was opened on, so open it on the same `--root` the packets used.
+- `<line>` is the number of the line that holds the exact words, such as `12`. Count it in the `<path>` file as indexed.
 - `<work>/asks.json` is a JSON list of read-only requests, such as the one below. The batch takes `confirm`, `lines`, `find`, `ask` and `copies`.
 
 ```json
@@ -39,7 +40,7 @@ python -I -B scripts/calibrate.py                 # the reading and three settin
 python -I -B scripts/calibrate.py --volume middle # one number for --jobs (--kind no-tools for one-shots)
 ```
 
-It gives three settings, **low**, **middle** and **upper**. On a Claude subscription you have not run agents on before, use low, because the script cannot see its usage limit. Otherwise use middle. Use upper only after reading [wide waves](wide-waves.md). Tell the user your pick and carry on. One launch runs at most 16 at once (`--jobs` 1 to 16), and `--volume` never prints more. Widen or narrow a running doer wave with `--control`.
+It gives three settings, **low**, **middle** and **upper**. On a Claude subscription you have not run agents on before, use low, because the script cannot see its usage limit. Otherwise use middle. Use upper only after reading [wide waves](wide-waves.md). Put your pick on the launch card below and carry on. One launch runs at most 16 at once (`--jobs` 1 to 16), and `--volume` never prints more. Widen or narrow a running doer wave with `--control`.
 
 ## Rules for every wave
 
@@ -50,12 +51,14 @@ It gives three settings, **low**, **middle** and **upper**. On a Claude subscrip
 - **Check the inputs are not empty** before you fire, because a batch can report "finished" on empty files.
 - **Keep the chat that owns a running wave open**, and start waves from a terminal, not a hidden process. An orphaned wave's shells open windows.
 - **The user's guard hooks go with every doer.** The launcher prints how many.
-- **Agents spend the user's plan**, on the login `CLAUDE_CONFIG_DIR` names. Say how many, which model and the cap before starting. After a usage limit (exit 11), rerun only the unfinished ones. `--key-file` and `--per-key` limit how many doers work on one project at once. They have nothing to do with API keys.
+- **Agents spend the user's plan**, on the login `CLAUDE_CONFIG_DIR` names. After a usage limit (exit 11), rerun only the unfinished ones. `--key-file` and `--per-key` limit how many doers work on one project at once. They have nothing to do with API keys.
 - **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the second run has confirmed. The agents inside do not use it.
 
-Fill in this launch card and show it with the plan.
+Before you start any agents, fill in this launch card and show it to the user.
 
-`login · model · effort · kind and tools · own folder · writes only in · may start agents · stops when · cap`
+`login · model · effort · how many agents · how many at once · kind and tools · own folder · writes only in · may start agents · stops when · budget per agent · cap for the whole run`
+
+The budget is the most one agent may spend. The cap is the most the whole run may cost. Doers have no cap flag, so work out their cap as step 3 of [Run it](#run-it) says.
 
 ## Run it
 
@@ -92,7 +95,7 @@ Each row was measured once on a real job. Treat it as a starting point.
 
 | Use it for | Best value | Evidence |
 |---|---|---|
-| Finding the code for a report that names no file | A doer with only the Prefetch skill builds meaning packets, fires Haiku one-shots and sends a wider packet to any that answer "not in packet" | 11 of 12 placed, none wrong, five turns, about two minutes |
+| Finding the code for a report that names no file | A doer with only the Prefetch skill builds meaning packets, fires Haiku one-shots and sends a wider packet to any that answer "not in packet". When you copy this, send it only once, and for `needs_context` too, as [Run it](#run-it) says | 11 of 12 placed, none wrong, five turns, about two minutes |
 | Summarising or judging folders and documents | Haiku one-shots on folder packets | Three summarised folders of 26,000 to 90,000 files in under a minute each, 0.43 dollars in all. A summary is a lead, not proof |
 | Writing tests or code from a pack of files | One strong one-shot, a script that runs its answer, a second pass with what the script found | On Fable, tests scored by 71 planted faults caught 71 of 71 for 6.32 dollars. The same job with tools and two skills caught 70 for 7.01 dollars |
 | Hunting bugs across projects | Opus or Fable one-shots write a failing test per bug, and a script runs them | 75 of 84 reported bugs reproduced. Keep only what a script reproduced |
@@ -111,7 +114,7 @@ Each row was measured once on a real job. Treat it as a starting point.
 
 ## When an agent does not come back
 
-- A timed-out agent has unknown cost. Reserve its cap until the cost is known.
+- A timed-out agent has unknown cost. Reserve its full budget until the cost is known.
 - Inspect the run's own receipts and failed stage before rerunning. Avoid browsing unrelated sessions.
 - Read its own transcript under the login's `projects/` folder. The last tool call with no result is what it waited on.
 - A doer row with `"ok": false` and "every tool call was refused" ran under a guard hook that refused each call. Read the hook's message in the `tool_result` of its transcript, give the doer the step it asks for, then rerun that folder.
