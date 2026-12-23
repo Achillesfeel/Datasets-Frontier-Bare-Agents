@@ -10,10 +10,17 @@ For mechanical changes, use a script. For an end-to-end starting point, see
 | Recipe | Best fit | What happens |
 |---|---|---|
 | `quick` | A precise change with a strong check | One writer proposes edits. A failed check stops the run. |
+| `build-review` | A small, targeted change that should not rest on one opinion | One writer builds. If the check passes, one independent reviewer judges the patch. No reader, no repair. |
+| `read-write` | A small, targeted change where the material has to be understood first | One reader says what is needed and what is at risk. One writer does it. The check decides. No reviewer, no repair. |
 | `review` | A change that also needs judgement | A reader briefs the writer and the reviewer. Proposals that pass the check get independent review. |
 | `adversarial` | A plausible fix can break on a boundary case | After review, an independent challenger tries to refute the proposal with a concrete input. The runner checks the evidence and resolves objections. |
 | `contest` | Several approaches could work | A shared reading goes to 2–10 independent writers. The check runs on each proposal. Passing ones get independent reviews. A blind judge chooses among distinct eligible options. |
 | `gated` | A trustworthy check decides the result | The check runs free on the originals first. One writer per rung of a model ladder. The first passing proposal wins, with no review. See [Climb a model ladder](#climb-a-model-ladder). |
+
+**The two pairs stop where the others would repair.** A rejection, a failed check or a writer who
+needs more ends the run with exit 6, and `reason` says why. Read it and choose the next step: fetch
+what was missing, correct the request, or take a longer recipe. If a `read-write` reader says no change
+is needed and the check passes on the untouched files, no writer is called.
 
 All recipes finish locally. The runner repeats the check on a fresh copy before
 emitting a patch. A passing unchanged proposal produces a summary without a patch.
@@ -88,6 +95,10 @@ executing generated code. Start with `src/label.txt` containing `Closed` and a n
 - A failed check sends its exit code to the repair worker. Set
   `share_check_output` to `true` only if the last 2,000 log bytes are safe to send.
   It defaults to `false` in every recipe.
+- `context` is optional: a text file of at most 300,000 bytes that every stage sees after the original
+  files. Give it the packet from Prefetch's `packet.py --for slice` or `--for job`, so the agents see the
+  callers, tests, docs and history that `files` leaves out. It is evidence only. A file still has to be in
+  `editable` before it can be changed, so add any file the packet shows must change too.
 - `jobs` is 1–16. A batch groups workers with the same model, effort and budget.
   Each batch starts one load probe. The default effort is `low`.
 

@@ -9,7 +9,7 @@ def test_h056_challenge_size_checked_before_paid_calls(tmp_path, monkeypatch):
     originals = {"a.py": raw}
     body = "### a.py\n" + "".join(f"{i:5}  {t}\n" for i, t in enumerate(raw.decode().splitlines(), 1))
     s = dict(model="m", effort="low", budget_usd=1.0, instruction="")
-    job = SimpleNamespace(
+    job = SimpleNamespace(context="",
         output=tmp_path / "out",
         root=tmp_path,
         launcher=tmp_path / "launcher.py",

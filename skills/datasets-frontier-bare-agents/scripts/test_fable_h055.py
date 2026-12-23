@@ -34,7 +34,7 @@ def test_h055_overruled_write_depends_on_checks(tmp_path):
         "repair": {"retry": opts},
         "recheck": {"retry": opts},
     }
-    job = SimpleNamespace(recipe="review", files=["a.py"], editable=["a.py"], root=root, waves=waves,
+    job = SimpleNamespace(recipe="review", context="", files=["a.py"], editable=["a.py"], root=root, waves=waves,
                           ladder=[], brief=None, request="make x two", check_form="function")
     body = "### a.py\n    1  x = 1\n"
     (old / "input" / "src").mkdir(parents=True)

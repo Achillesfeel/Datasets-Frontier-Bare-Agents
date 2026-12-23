@@ -111,13 +111,14 @@ This cap fits up to three packets.
 - `--timeout` defaults to 900 seconds per agent. The probe gets the same limit, at most 300 seconds.
 - `--out-dir` defaults to `answers` beside the first packet.
 - `--pass-env NAME` passes one more environment variable. Repeat it as needed.
+- Prompt caching is off, because a one-turn agent never reads its cache back. To turn it on, set `DISABLE_PROMPT_CACHING=0` and add `--pass-env DISABLE_PROMPT_CACHING`.
 
 ### Use the contract
 
 - `--contract` requires one JSON object with `status`, `answer`, `evidence`, `proposed_edits`, `missing_context` and `uncertainties`.
 - Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
 - A cited file missing from the packet raises a warning, not a failure.
-- For `needs_context`, send a fresh agent a wider packet once: the original packet plus the missing material. Do not start a third pass.
+- For `needs_context`, send a fresh agent a wider packet once: the original packet plus the missing material. Prefetch's `packet.py --for slice --missing-from NAME.answer.md`, with the same `--root` and `--brief`, builds it. Do not start a third pass.
 - Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
 - When the strict parse fails but the answer holds exactly one JSON object that passes the contract, the row stays failed with `"recoverable": true` in its contract result, and the object is saved as `<packet name>.recovered.json`. Check it before paying for a rerun.
 - `--accept-embedded-json` (with `--contract` only) accepts such an answer: the row is ok, marked `"recovered": true`, with a warning. Zero or two or more objects are never accepted.

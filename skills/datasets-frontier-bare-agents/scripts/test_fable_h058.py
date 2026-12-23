@@ -7,7 +7,7 @@ import workflow
 
 
 def test_h058_invalid_edits_keep_other_writers(monkeypatch, tmp_path):
-    job = types.SimpleNamespace(
+    job = types.SimpleNamespace(context="",
         output=tmp_path / "out", editable=["a.py"], recipe="contest", timeout=60, challenge=False, ladder=[]
     )
     run = workflow.Run(job, Decimal("1"))

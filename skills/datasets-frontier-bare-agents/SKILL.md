@@ -9,6 +9,23 @@ Pick the agent, limit its tools and measure the result.
 
 Cost follows turns times context: every tool call re-reads the whole conversation. So scripts fetch, cheap no-tools agents read, and a strong model is spent only where judgement is needed.
 
+## Match the shape to the job
+
+Judge the size of the job, then take the smallest shape that fits. Fetch its evidence first with Prefetch's `packet.py --for slice` or `--for job`, and name that packet in the job's `context` key, so no agent has to go looking.
+
+| The job | Shape |
+|---|---|
+| One or two reads, or an answer a script can give | No agent |
+| A targeted change to known files | A **pair**, `build-review`: one builds, another who has not seen the builder's reasons judges it |
+| A targeted piece of writing or change that needs the material understood first | A **pair**, `read-write`: one reads and says what is needed, one writes it |
+| A change that a check you trust can decide | `quick`, or `gated` to start cheap and climb |
+| A costly mistake, or several good answers | `adversarial` or `contest` |
+| Many separate units, or reports that name no file | One-shots on packets, or [an orchestrator](#hand-over-a-whole-fan-out) that fetches and fires them |
+
+A pair is two calls. It repairs nothing by itself: it stops and says why, and you choose what comes next.
+
+After each result, ask what a careful engineer would do now. Failed: find out why before anyone writes another patch. Passed first time: try to break it. Nothing breaks it: check the history and the docs the packet listed, then write it up. Stop when the user has what they asked for.
+
 ## Choose
 
 - Skip agents for one or two known reads. Script mechanical answers.
@@ -32,6 +49,7 @@ Correct patches followed the user's own words. Drafts nobody read gave 14 of 48 
 ## Pick a [workflow recipe](references/workflows.md)
 
 - `quick` suits a precise change with a strong check.
+- `build-review` and `read-write` are the two pairs, for a small, targeted job.
 - `review` adds a reader and independent review.
 - `adversarial` also seeks an input that breaks the proposal.
 - `contest` compares several writers. Add `"adversarial": true` to challenge their proposals.
@@ -70,6 +88,17 @@ python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPRO
 - Allow a nominal 5 US cents per one-shot batch for its probe, not per agent. Doers probe separately.
 - Keep secrets out. Keep permission checks and guard hooks on. Report blocked work.
 - Use `--contract` for one JSON object per packet. Omit it for [grouped questions](references/commands.md#grouped-questions), which return an array for `questions.py check`.
+
+## Hand over a whole fan-out
+
+One doer that holds only the Prefetch skill can run many readers for you. It does not read the project itself:
+
+1. It builds one packet per unit with one Prefetch command.
+2. It fires one no-tools reader per packet with `run_oneshot.py --contract`.
+3. For each reader that answers `needs_context`, it builds one wider packet with `--missing-from` and asks a fresh reader once.
+4. It hands back a table.
+
+Measured once: 11 of 12 reports placed, none wrong, in five turns and about two minutes. Get approval for its total first, because its readers spend outside its own budget. [How to launch it](references/full-guide.md#run-it)
 
 ## How much one agent can read
 
