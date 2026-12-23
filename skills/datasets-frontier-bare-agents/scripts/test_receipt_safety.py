@@ -93,10 +93,13 @@ def test_equal_folders_with_a_path_bound_part_are_not_grouped(monkeypatch, tmp_p
 @pytest.mark.parametrize("name", ["Settings.json", "SETTINGS.LOCAL.JSON"])
 def test_settings_in_another_case_are_still_settings(monkeypatch, tmp_path, name):
     dirs = [_claude_folder(tmp_path / n) for n in ("one", "two")]
-    for folder in dirs:   # Windows opens this file as settings.json, so its plugins count
+    for folder in dirs:
         (folder / ".claude/settings.json").unlink()
         (folder / ".claude" / name).write_text('{"enabledPlugins": {"a@b": true}}')
-    assert _discovered(monkeypatch, dirs) == dirs
+    if (dirs[0] / ".claude" / name.lower()).exists():   # Windows and macOS open this file as settings.json, so its plugins count
+        assert _discovered(monkeypatch, dirs) == dirs
+    else:   # Linux: Claude Code never opens it, so it is a file like any other and equal folders share one list
+        assert _discovered(monkeypatch, dirs, ["one", "one"]) == dirs[:1]
 
 
 def test_equal_folders_under_other_parents_are_not_grouped(monkeypatch, tmp_path):

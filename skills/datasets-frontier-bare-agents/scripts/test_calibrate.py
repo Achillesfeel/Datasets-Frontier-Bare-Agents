@@ -89,6 +89,7 @@ def test_linux_memavailable_beats_memfree_and_drives_settings(tmp_path, monkeypa
     monkeypatch.setattr(cal, "MEMINFO", tmp_path / "meminfo")
     monkeypatch.setattr(cal, "SYSFS", tmp_path)
     monkeypatch.setattr(cal.os, "cpu_count", lambda: 16)
+    monkeypatch.delattr(cal.os, "sched_getaffinity", raising=False)    # this machine's own processors decide nothing here
     result = cal.reading(run_probe=False)
     assert result["machine"]["memory_mb"] == 16384
     assert result["machine"]["memory_free_mb"] == 3500

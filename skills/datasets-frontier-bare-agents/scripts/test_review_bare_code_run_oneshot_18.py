@@ -3,6 +3,7 @@ and no claude is started: bare.run_tree and the probe are replaced."""
 import contextlib
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,7 +67,9 @@ def test_c180_own_prompts_pass_through_a_shim_and_an_exe_takes_any_prompt(monkey
 
 # C183: already dealt with in packet_inputs; kept as a guard.
 
-@pytest.mark.parametrize("glob", ["", "C:\\packets\\*.md", "/data/*.md"])
+@pytest.mark.parametrize("glob", [
+    "", "/data/*.md",
+    pytest.param("C:\\packets\\*.md", marks=pytest.mark.skipif(os.name != "nt", reason="elsewhere this is a relative pattern that matches nothing"))])
 def test_c183_bad_glob_is_a_usage_error(tmp_path, monkeypatch, capsys, glob):
     argv, _, packets = batch(tmp_path, monkeypatch)
     argv = argv[:argv.index("--packet")] + ["--packets-dir", str(packets[0].parent), "--glob", glob]
