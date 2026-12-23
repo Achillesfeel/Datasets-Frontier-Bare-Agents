@@ -69,7 +69,7 @@ See [commands](commands.md) for every flag, output and exit code.
    End each reader packet with a line that restates the task, because a reader answers the last message in a packet of chat messages. Cap the answer's length in words and keep the packet small: a one-shot that runs out of budget is paid for and saves nothing.
    For a doer, also name the files it must not touch, and when it must stop and report `BLOCKED` instead of guessing. It stops when a file it needs is missing, the task clashes with what it must not touch, or it cannot check success. Ask for a report that gives status (done, partial or `BLOCKED`), files changed, each check it ran with its last line of output, each decision it took and why, and what is left. Then you check its claims instead of trusting them.
    If a guard hook needs a first step before any tool call (a read of the memory file, for example), start a doer's prompt with that step, as your own instruction. A doer does not obey a hook's message, and the launcher reports a doer whose every call was refused as failed. It does not add the step for you.
-3. **Fire** with `run_oneshot.py` for one-shots or `run_tool_worker.py` for doers. Give the model, `--jobs` from calibration and `--budget-usd`, the most one agent may spend. `run_oneshot.py` also takes `--cap-usd`, the most the whole batch may cost. `run_tool_worker.py` has no such flag: its ceiling is the budget times the number of workers, plus one probe, which you count as one more full budget.
+3. **Fire** with `run_oneshot.py` for one-shots or `run_tool_worker.py` for doers. Give the model, `--jobs` from calibration and `--budget-usd`, the most one agent may spend, from [Choose a budget](commands.md#choose-a-budget). `run_oneshot.py` also takes `--cap-usd`, the most the whole batch may cost. `run_tool_worker.py` has no such flag: its ceiling is the budget times the number of workers, plus one probe, which you count as one more full budget.
 4. **Check every answer by script** where one can judge. Apply it in a copy and run the test. Take a doer's `.claude` folder out of its copy before the project's own check.
    For a checking wave, plant 1 false row in every packet and match each quote against the evidence only, never the claim. Measured 17 Dec 2026: 5 of 5 Sonnet and Opus checkers caught the plant. 3 of 4 Haiku at low effort did, and the one that missed quoted the claims back as evidence.
    Where no script can judge a row, pair each finder with a checker agent that confirms its rows. In one run Sonnet confirmers corrected many of the Sonnet finders' rows.
@@ -90,6 +90,34 @@ While agents run, keep working: re-test the results that have landed, check the 
 A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefetch skill folder>`. It builds packets, fires `run_oneshot.py` branches, sends a wider packet once (the original packet plus the missing material) to any that answer `needs_context` or "not in packet", and hands back a table. Name in its brief the one launcher it may call. Give it the full launcher command and a time limit, and tell it to do each step with one script. Its branches spend outside the doer's own budget, and nothing in the launchers limits how many it starts. Before you start it, get approval for the number of branch batches and one total for the doer and every branch, and write both in its brief.
 
 ## Which model for which job
+
+### Start from these measurements
+
+One-shots on the same 12 repair jobs, 36 runs in each cell, marked by tests the models never saw:
+
+| Model | Precise request | Vague request | Cost of one correct answer, precise |
+|---|---:|---:|---:|
+| Haiku 5.5 | 75% | 19% | 0.4 US cents |
+| Sonnet 5.5 | 86% | 44% | 2.3 US cents |
+| Opus 5.6 | 92% | 58% | 7.5 US cents |
+
+- With a precise request and a check you trust, start with Haiku and move up only when the check fails. The gaps between models on precise requests could be chance: 12 jobs are few.
+- With a vague request, fix the request first. No model here made up for it.
+- Send a complete packet to a one-shot before you give an agent tools. Opus with file tools scored the same 92% on precise requests at 1.6 to 1.9 times the cost. That leaves out a memory file those workers carried, which workers no longer load.
+- To judge one small change, ask Haiku for a first opinion. On 8 problems it rejected 46 of 48 faulty versions, Sonnet 42 and Opus 48, and none rejected a sound one. Haiku cost 0.15 US cents a review and Opus 2.7.
+- Behind a check that already passes, a second reviewer finds little. Fable objected to 17 of 677 such Opus patches, about 13 dollars for each objection. All 17 passed after one repair. Buy that review when a wrong patch is costly.
+
+Tool workers cost more the longer they run, because each turn re-reads the last. Average cost of a run, by turns, from 9,474 runs on mixed jobs:
+
+| Model | 1 to 6 | 7 to 12 | 13 to 25 | 26 or more |
+|---|---:|---:|---:|---:|
+| Sonnet | $0.15 | $0.17 | $0.25 | $1.08 |
+| Opus | $0.14 | $0.26 | $0.70 | $4.08 |
+| Fable | $0.35 | $0.65 | $2.75 | $14.54 |
+
+Split work that would pass 25 turns.
+
+### Jobs that worked
 
 Each row was measured once on a real job. Treat it as a starting point.
 

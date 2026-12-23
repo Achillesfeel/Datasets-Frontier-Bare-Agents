@@ -60,11 +60,13 @@ python -I -B scripts/calibrate.py --volume low --kind no-tools
 
 ## Choose a timeout
 
-Set `--timeout` from how long good runs of that kind really take. From 8,960 recorded runs, in seconds:
+Set `--timeout` from how long good runs of that kind really take. In seconds, from 25,704 recorded one-shots and 8,960 earlier runs for the doers. A range covers the effort levels:
 
 | Kind and model | Half finish within | 95 in 100 within | 99 in 100 within | A sensible limit |
 |---|---:|---:|---:|---:|
-| One-shot, any model | 4 to 20 | 18 to 45 | 46 to 65 | 900 (the default) |
+| One-shot, Haiku or Sonnet | 6 to 15 | 11 to 28 | 17 to 45 | 900 (the default) |
+| One-shot, Opus | 7 to 55 | 35 to 102 | 74 to 140 | 900 (the default) |
+| One-shot, Fable | 24 to 205 | 112 to 430 | 193 to 480 | 900 (the default) |
 | Haiku doer | 69 | 182 | 1,061 | 1,200 |
 | Sonnet doer, medium | 222 | 1,650 | 2,229 | 2,700 (the default) |
 | Sonnet doer, high | 104 | 684 | 4,253 | 4,500 |
@@ -72,6 +74,22 @@ Set `--timeout` from how long good runs of that kind really take. From 8,960 rec
 | Opus doer, extra high | 1,211 | 3,464 | 5,799 | 6,000 |
 
 A limit far above these only lengthens the wait when an agent hangs: 42 recorded runs sat until a limit of 1,200 to 2,400 seconds ended them.
+
+## Choose a budget
+
+Set `--budget-usd` from the packet's size. A one-shot that meets its budget is paid for and saves nothing: that was 117 of 170 failures in 39,082 recorded one-shots, and it cost 80 dollars. One project lost 47 of 50 packets of about 1 MB to a budget near 0.25 dollars.
+
+Each figure covers 99 of 100 good answers, rounded up. Prices are from December 2026, mostly at medium effort. Allow more for long answers or high effort.
+
+| Packet | Haiku | Sonnet | Opus | Fable |
+|---|---:|---:|---:|---:|
+| Under 20 kB | $0.01 | $0.10 | $0.20 | $0.60 |
+| 20 to 50 kB | $0.01 | $0.20 | $0.40 | $1.10 |
+| 50 to 100 kB | $0.01 | $0.40 | $0.70 | $2.30 |
+| 100 to 250 kB | not enough runs | $0.60 | $1.00 | $2.30 |
+| 250 to 600 kB | not enough runs | $1.00 | not enough runs | not enough runs |
+
+The budget is a ceiling, not the price: half of the Opus answers from 20 to 50 kB cost under 15 US cents.
 
 ## Run one-shot agents
 
