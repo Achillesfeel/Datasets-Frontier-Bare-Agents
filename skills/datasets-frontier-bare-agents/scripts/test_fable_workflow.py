@@ -111,7 +111,7 @@ def test_f093_oversized_later_batch_stops_before_any_launch(tmp_path, monkeypatc
         "w1": settings("model-a", "small"),
         "w2": settings("model-b", "x" * (workflow.CANNOT_FIT_BYTES + 1)),
     }
-    job = SimpleNamespace(
+    job = SimpleNamespace(context="",
         root=tmp_path / "root",
         output=tmp_path / "out",
         launcher=tmp_path / "launcher.py",
@@ -140,7 +140,7 @@ def test_f093_oversized_later_batch_stops_before_any_launch(tmp_path, monkeypatc
 
 
 def test_f096_timed_out_candidate_does_not_stop_the_others(tmp_path, monkeypatch):
-    job = SimpleNamespace(
+    job = SimpleNamespace(context="",
         output=tmp_path / "out", editable=["a.py"], recipe="contest", challenge=False, timeout=1
     )
     hanging, built = {"w1"}, []

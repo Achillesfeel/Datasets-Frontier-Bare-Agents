@@ -114,6 +114,22 @@ def test_missing_packet_is_refused_before_anything_starts(tmp_path, capsys):
     assert "no such packet" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("extra, want", [((), "1"), (("--pass-env", "DISABLE_PROMPT_CACHING"), "0")])
+def test_a_one_turn_worker_writes_no_cache_unless_asked(tmp_path, monkeypatch, extra, want):
+    (tmp_path / "a.md").write_text("the packet", encoding="utf-8")
+    monkeypatch.setenv("DISABLE_PROMPT_CACHING", "0")   # not passed on unless the user names it
+    seen = []
+
+    def fake_run(cmd, input, env, cwd, **kw):
+        seen.append(env.get("DISABLE_PROMPT_CACHING"))
+        return subprocess.CompletedProcess(cmd, 0, stream(said("done"), RESULT), "")
+
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.bare, "run_tree", fake_run)
+    run(tmp_path, "--packet", str(tmp_path / "a.md"), *extra)
+    assert seen and set(seen) == {want}
+
+
 def test_answer_and_row_are_written(tmp_path, monkeypatch):
     (tmp_path / "a.md").write_text("the packet", encoding="utf-8")
     seen = {}

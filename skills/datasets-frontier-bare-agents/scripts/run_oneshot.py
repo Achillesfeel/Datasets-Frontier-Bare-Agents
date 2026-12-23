@@ -682,6 +682,10 @@ def launch(a, packets, steps, jobs, ceiling):
     names = answer_names(packets, out_dir)
     env = bare.worker_env(a.pass_env)
     env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(a.max_output_tokens)
+    # One turn and no tools, so no later call reads the cache back. On a subscription Claude Code asks for the 1-hour
+    # cache, whose write costs twice plain input: the same packet on Sonnet cost $0.062 with it and $0.031 without.
+    # A value the user passes with --pass-env wins.
+    env.setdefault("DISABLE_PROMPT_CACHING", "1")
     cmd = oneshot_cmd(a.model, a.budget_usd, a.effort, CONTRACT_SYSTEM if a.contract else DEFAULT_SYSTEM)
     if cmd[0] == "claude":
         cmd[0] = executable  # Windows also resolves .cmd shims through PATHEXT.

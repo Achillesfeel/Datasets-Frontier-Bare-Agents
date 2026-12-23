@@ -12,7 +12,7 @@ import workflow  # noqa: E402
 def make_run(tmp_path, waves):
     output = tmp_path / "out"
     output.mkdir()
-    job = SimpleNamespace(
+    job = SimpleNamespace(context="",
         output=output,
         root=tmp_path,
         launcher=tmp_path / "never_started.py",

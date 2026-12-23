@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0
+
+- **New: two pairs in `workflow.py`** for a small, targeted job. `build-review` is one builder and one independent reviewer. `read-write` is one reader and one writer. Each is two calls with no repair. When it stops, `reason` says why.
+- **New: the job key `context`** gives every stage the packet Prefetch fetched for the job: callers, tests, docs and history beside the original files. `--reuse` pays again when it changed.
+- **Behaviour change:** one-shots run with prompt caching off. Each makes one call and never reads its cache back, and on a subscription Claude Code writes the 1-hour cache at twice the price of plain input. The same 15,300-token packet on Sonnet cost $0.062 before and $0.031 after, at list price, in one run each. `DISABLE_PROMPT_CACHING=0` with `--pass-env DISABLE_PROMPT_CACHING` turns it back on. Whether plan limits count cache writes the same way is not documented. The budget table in the guides comes from runs with the cache on, so it is on the high side for one-shots.
+- The skill opens with how to match the shape to the job, and the orchestrator is back near the front.
+
 ## 2.7.3
 
 No script changed, except the version pair the example job maker looks for. The guides now carry figures from 60,851 recorded runs:

@@ -46,6 +46,8 @@ The run used seven workers and four probes. The ceiling is a planning limit. Act
 | Recipe | Choose it for | How it decides |
 |---|---|---|
 | `quick` | One clear change | A single writer and a local check |
+| `build-review` | A small, targeted change | One builder, a local check and one independent reviewer |
+| `read-write` | A small change that needs reading up first | One reader briefs one writer, then a local check |
 | `review` | Changes across several files | A reader, writer, build and independent review |
 | `adversarial` | Fixes where you want a failing input you can replay | Ask for a counterexample and replay it when a trusted checker is supplied |
 | `contest` | Multiple defensible solutions | Compare two to ten writers and judge distinct passing proposals blind |
@@ -93,4 +95,4 @@ Only if the earlier `bare-agents` plugin is installed: switch to `datasets-front
 
 Run `python -m pytest -q -rs skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. A good run ends with a line that says `passed` and does not say `failed` or `error`. `-rs` lists each skipped test with its reason. Check those reasons for platform and model requirements.
 
-**2.7.3** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
+**2.8.0** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)

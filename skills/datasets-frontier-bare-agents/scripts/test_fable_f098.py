@@ -12,7 +12,7 @@ def test_f098_body_lines_are_not_headings(tmp_path, monkeypatch):
         count += 1
         text = f"{goal}\nIt works.\n\n{hold}\n- Adds numbers\n\n{keep}\n- Old names"
         monkeypatch.setattr(workflow.Run, "ask", lambda self, wave, payloads: {"draft": text})
-        run = workflow.Run(SimpleNamespace(output=tmp_path / str(count)), 1)
+        run = workflow.Run(SimpleNamespace(output=tmp_path / str(count), context=""), 1)
         assert run.draft()[0] == 0
         return run.warnings
 

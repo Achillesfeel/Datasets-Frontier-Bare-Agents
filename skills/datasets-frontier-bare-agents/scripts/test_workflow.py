@@ -1608,6 +1608,83 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.assertIn("plan and run only", self.stderr)
         self.assertFalse(self.out.exists())
 
+    # Pairs: two calls for a small, targeted job, and the packet Prefetch built for it.
+
+    def test_build_review_is_one_builder_and_one_reviewer(self):
+        self.job.update(recipe="build-review", stages={"review": {"model": "opus", "budget_usd": 0.2}})
+        plan = self.cli("plan")
+        self.assertEqual((plan["agents"], plan["probes"], plan["ceiling_usd"]), (2, 2, 0.4))
+        result = self.execute()
+        self.assertEqual(result["selected"], "w1")
+        self.assertEqual([c["stage"] for c in result["calls"] if c["name"] != "probe"], ["write", "review"])
+
+    def test_a_rejected_build_stops_with_the_reviewers_reason(self):
+        self.job.update(recipe="build-review")
+        self.answers["review/w1"] = {"status": "fix", "edits": [], "reason": "The last label is still wrong"}
+        result = self.execute(code=6)
+        self.assertIn("The last label is still wrong", result["reason"])
+        self.assertFalse((self.out / "repair").exists())
+
+    def test_a_build_that_fails_its_check_is_not_sent_to_the_reviewer(self):
+        self.job.update(recipe="build-review")
+        self.answers["write/w1"] = write("wrong")
+        result = self.execute(code=6)
+        self.assertIn("check exit 1", result["reason"])
+        self.assertFalse((self.out / "review").exists())
+
+    def test_read_write_is_one_reader_and_one_writer(self):
+        self.job.update(recipe="read-write")
+        self.answers["read/reader"] = {"status": "fix", "edits": [], "reason": "Line 1 must read ok"}
+        plan = self.cli("plan")
+        self.assertEqual((plan["agents"], plan["ceiling_usd"]), (2, 0.3))
+        result = self.execute()
+        self.assertEqual([c["stage"] for c in result["calls"] if c["name"] != "probe"], ["read", "write"])
+        self.assertIn("Line 1 must read ok", (self.out / "write/1/packets/w1.md").read_text())
+
+    def test_read_write_with_nothing_to_do_calls_no_writer(self):
+        self.job.update(recipe="read-write", check=PY + ["-c", "pass"])
+        result = self.execute()
+        self.assertEqual((result["verdict"], result["selected"]), ("unchanged", "reader"))
+        self.assertFalse((self.out / "write").exists())
+
+    def test_pairs_take_no_stage_they_do_not_have(self):
+        for recipe, stage in (("build-review", "read"), ("build-review", "repair"), ("read-write", "review")):
+            self.job.update(recipe=recipe, stages={stage: {"model": "opus"}})
+            self.cli("plan", code=2)
+            self.assertIn("unknown or unused stage", self.stderr)
+
+    def test_every_stage_sees_the_prefetched_context(self):
+        self.job.update(recipe="build-review", context="PREFETCH.md")
+        (self.base / "PREFETCH.md").write_bytes("# Context packet\r\ndesk.py calls label() h\u00e9re\r\n".encode())
+        self.assertTrue(self.cli("plan")["context"])
+        self.execute()
+        for packet in ("write/1/packets/w1.md", "review/1/packets/w1.md"):
+            text = (self.out / packet).read_text(encoding="utf-8")
+            self.assertIn("desk.py calls label() h\u00e9re", text)
+            self.assertLess(text.index("ORIGINAL FILES"), text.index("PREFETCHED CONTEXT"))
+
+    def test_a_context_that_cannot_be_used_is_refused_before_any_spend(self):
+        self.job.update(recipe="build-review", context="PREFETCH.md")
+        for raw, why in ((None, "context does not exist"), (b"", "context is empty"), (b"\xff\xfe\x00", "context is empty or not UTF-8"), (b"x" * 300_001, "context is over 300,000 bytes")):
+            if raw is not None:
+                (self.base / "PREFETCH.md").write_bytes(raw)
+            self.cli("run", "--execute", "--cap-usd", "5", code=2)
+            self.assertIn(why, self.stderr)
+        self.assertFalse((self.base / "launched").exists())
+
+    def test_a_changed_context_is_never_reused(self):
+        self.job.update(recipe="build-review", context="PREFETCH.md")
+        (self.base / "PREFETCH.md").write_text("one")
+        self.answers["limit"] = "review"
+        self.execute(code=11)
+        self.answers.pop("limit")
+        self.job["output"] = "again"
+        same = self.cli("plan", "--reuse", "out")
+        self.assertEqual([s["stage"] for s in same["reuse"]["stages"]], ["write"])
+        (self.base / "PREFETCH.md").write_text("two")
+        other = self.cli("plan", "--reuse", "out")
+        self.assertEqual(other["reuse"]["stages"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

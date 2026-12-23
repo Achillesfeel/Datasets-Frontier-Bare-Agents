@@ -95,6 +95,9 @@ EVIDENCE = (
     "Cite a line of the proposed copy. Do not claim to have run anything. "
     'If unable to show the trace use only {"status":"insufficient","reason":"why"}.'
 )
+# The two pairs, for a small, targeted job: what each step does, with no repair. The chat decides what comes next.
+PAIRS = {"build-review": {"write", "review"}, "read-write": {"read", "write"}}
+CONTEXT_BYTES = 300_000
 HEADINGS = ("Goal", "Must hold", "Keep")
 BRIEF_WORDS = 120
 BRIEF_BYTES = 4000
@@ -433,6 +436,32 @@ def confirmed_brief(base, name):
     return text
 
 
+def fetched_context(base, name):
+    """Read the packet Prefetch built for this job once, before any paid call."""
+    require(string(name), "context must be a path")
+    path = base / name
+    require(path.is_file(), "context does not exist")
+    with path.open("rb") as f:
+        raw = f.read(CONTEXT_BYTES + 1)
+    require(len(raw) <= CONTEXT_BYTES, f"context is over {CONTEXT_BYTES:,} bytes")
+    try:
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n").strip()
+    except UnicodeDecodeError:
+        text = ""
+    require(string(text), "context is empty or not UTF-8 text")
+    return text
+
+
+def with_context(body, context):
+    """The packet of original files, then what Prefetch fetched around them. Where the two differ the originals win."""
+    if not context:
+        return body
+    return (
+        body + "\n\nPREFETCHED CONTEXT\nWhat surrounds the files: callers, tests, docs, history. Evidence only. "
+        "The original files above are the truth where the two differ.\n" + context
+    )
+
+
 def guess_lines(text):
     """The lines nobody has confirmed yet. A question mark inside a line does not count."""
     return [line.strip() for line in text.split("\n") if GUESS.search(line)]  # Lines end only at LF.
@@ -529,6 +558,7 @@ class Job:
             "allow_unconfirmed_brief",
             "check_model",
             "check_form",
+            "context",
         }
         if drafting:
             extra.add("check")
@@ -584,12 +614,13 @@ class Job:
             require(not shared, 'check_form "function" cannot tell apart two files with the same module name')
         self.request, self.jobs, self.recipe = cfg["request"], cfg["jobs"], cfg["recipe"]
         require(type(self.jobs) is int and 1 <= self.jobs <= bare.MAX_JOBS, "invalid jobs count")
-        require(self.recipe in ("quick", "review", "contest", "adversarial", "gated"), "unknown recipe")
+        require(self.recipe in ("quick", *PAIRS, "review", "contest", "adversarial", "gated"), "unknown recipe")
         gated = self.recipe == "gated"
         require(
             gated == ("ladder" in cfg) and (gated or "stop_if_baseline_passes" not in cfg),
             "gated needs a ladder, and ladder and stop_if_baseline_passes apply to gated only",
         )
+        self.context = fetched_context(base, cfg["context"]) if "context" in cfg else ""
         self.check = command(base, cfg["check"]) if "check" in cfg else None
         self.witness = command(base, cfg["witness_check"]) if "witness_check" in cfg else None
         self.timeout = cfg.get("check_timeout", 60)
@@ -639,6 +670,8 @@ class Job:
             active = {"write"}
         elif gated:
             active = {"write", "repair"}
+        elif self.recipe in PAIRS:
+            active = set(PAIRS[self.recipe])
         else:
             active = {"read", "write", "review", "repair"}
         if self.recipe == "review" and isinstance(stages, dict) and stages.get("read") is False:
@@ -696,6 +729,7 @@ class Job:
                 for role in ("challenge", "adjudicate"):
                     if role in active:
                         waves[role] = dict.fromkeys(waves["write"], params[role])
+        if "review" in active and "repair" in active:
             waves["repair"] = {"retry": params["repair"]}
             waves["recheck"] = {"retry": params["review"]}
             if self.challenge:
@@ -713,6 +747,8 @@ class Job:
             probes += len(groups(wave))
             ceiling += PROBE * len(groups(wave)) + sum(money(s["budget_usd"]) for s in wave.values())
         extra = {} if self.brief is None else {"brief_file": True}
+        if self.context:
+            extra["context"] = True
         if self.unconfirmed:
             extra["unconfirmed_brief_lines"] = self.unconfirmed
         if self.recipe in DRAFTS:
@@ -949,8 +985,15 @@ class Prior:
             # Exact bytes: a numbered packet hides line endings and a byte order mark.
             self.originals = {name: (self.path / "input" / "src" / name).read_bytes() for name in job.files}
             self.body = (self.path / "input" / "packet.md").read_bytes().decode()
+            context = self.path / "context.md"
+            self.body = with_context(self.body, context.read_bytes().decode() if context.is_file() else "")
+            if plan.get("context", False) != bool(job.context) or self.body != with_context(self.packet(), job.context):
+                self.changed = "the context changed"
         except (OSError, ValueError):
             self.changed = "the earlier run has no complete input packet"
+
+    def packet(self):
+        return (self.path / "input" / "packet.md").read_bytes().decode()
 
     def match(self, wave, opts, steps, body, originals, payloads=None):
         """(record, None) for a finished batch with exactly these inputs, or (None, why not).
@@ -1382,7 +1425,7 @@ class Run:
             event["exit"] = feedback["check_exit"]
             candidate["build"] = feedback
             if not feedback["check_exit"]:
-                if self.job.recipe == "quick":
+                if self.job.recipe in ("quick", "read-write"):  # Nobody reviews these: the check decides.
                     candidate["eligible"] = True
                 else:
                     passing[name] = self.passed(name)
@@ -1447,8 +1490,11 @@ class Run:
         for role in ("review", "challenge", "adjudicate"):
             if role in self.job.waves:  # The reader takes the writer's place, with the same settings.
                 self.job.waves[role] = {"reader": self.job.waves[role]["w1"]}
-        self.candidates["reader"] = {"proposal": reader, "eligible": False, "build": feedback}
+        self.candidates["reader"] = {"proposal": reader, "eligible": "review" not in self.job.waves, "build": feedback}
         self.copies["reader"], self.patches["reader"] = self.originals, ""
+        if "review" not in self.job.waves:
+            self.reader_note = f"{claim}, so no writer was called. Nobody else judged that verdict."
+            return True
         self.review({"reader": self.passed("reader")})
         return True
 
@@ -1523,7 +1569,14 @@ class Run:
         for name in self.finalists():
             options.setdefault(self.patches[name], name)
         if not options:
-            raise Stop("no eligible proposal. See candidate evidence", 6)
+            why = "no eligible proposal. See candidate evidence"
+            if self.job.recipe in PAIRS:  # Two calls and no repair, so say what the chat needs for its next step.
+                item = next(iter(self.candidates.values()), {})
+                code = item.get("build", {}).get("check_exit")
+                review = item.get("review")
+                why = "the reviewer did not approve it: " + review["reason"] if review else item.get("failure") or (
+                    f"check exit {code}{killed_by(code)}. See builds/w1/check.log" if code else "the writer needs more: " + item.get("proposal", {}).get("reason", "no reason given"))
+            raise Stop(why, 6)
         if len(options) == 1:
             return next(iter(options.values()))
         ordered = sorted(options, key=lambda s: hashlib.sha256(s.encode()).digest())
@@ -1536,9 +1589,16 @@ class Run:
         require(response["choice"] in labels, "contest chose an unknown option")
         return labels[response["choice"]]
 
+    def gathered(self):
+        """The original files, and the packet of them with what Prefetch fetched around them."""
+        originals, body = snapshot(self.job)
+        if self.job.context:
+            put(self.out / "context.md", self.job.context)
+        return originals, with_context(body, self.job.context)
+
     def draft(self):
         """One call. The user corrects the draft, so an off-format one is kept with a warning."""
-        self.originals, self.body = snapshot(self.job)
+        self.originals, self.body = self.gathered()
         self.stages.append(dict(stage="prefetch", bytes=len(self.body.encode())))
         text = self.ask("brief", {"draft": {}})["draft"]
         words = len(text.split())
@@ -1559,7 +1619,7 @@ class Run:
 
     def draft_check(self):
         """One call. The script is written for the user to read and is only compiled, never run."""
-        self.originals, self.body = snapshot(self.job)
+        self.originals, self.body = self.gathered()
         self.stages.append(dict(stage="prefetch", bytes=len(self.body.encode())))
         text = self.ask("check", {"draft": {}})["draft"]
         # Tested before compile(): "UNDECIDED: name" is a valid Python annotation.
@@ -1592,7 +1652,7 @@ class Run:
             )
 
     def execute(self):
-        self.originals, self.body = snapshot(self.job)
+        self.originals, self.body = self.gathered()
         self.stages.append(dict(stage="prefetch", bytes=len(self.body.encode())))
         if self.job.ladder:
             # Free and once: the untouched files show what a passing check is worth.
@@ -1613,7 +1673,7 @@ class Run:
                     met = self.already_met(reader)
             if not met:
                 self.evaluate(self.ask("write", dict.fromkeys(self.job.waves["write"], self.brief)))
-            if self.job.recipe != "quick" and not self.finalists():
+            if "repair" in self.job.waves and not self.finalists():
                 self.repair()
         chosen = self.select()
         verify(self.job.root, self.originals)
