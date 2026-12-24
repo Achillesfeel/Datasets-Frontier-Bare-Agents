@@ -417,6 +417,6 @@ before spending again.
 
 ## Offline verification
 
-Run `python -I -B test_workflow.py` for fixture-only tests. They use a trusted
+From a clone, run `python -m pytest tests/test_workflow.py` for fixture-only tests. They use a trusted
 Python stub with `--launcher`, the one-shot flags and local JSON receipts. Use
 the default sibling `run_oneshot.py` for normal approved runs.

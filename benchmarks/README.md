@@ -1,27 +1,35 @@
-# Paired review fixtures v1
+# Did a second opinion help?
 
-This benchmark tests whether a code reviewer catches a faulty proposal. It has eight original synthetic tasks. Each task has a reference, one correct proposal and one faulty proposal. Each module implements solve(data) using Python 3 and the standard library. The simple reference favours clarity over speed.
+Yes. This benchmark tests whether a reviewer catches a faulty proposal that passes a quick check. It has eight small synthetic tasks, each with a reference, one correct proposal and one faulty one. Three Claude models judged each proposal three times in each role, which makes 288 reviews.
 
-From the repository root, change into `benchmarks/`. Both commands below run offline with Python 3.10 or later. Use `python3` if needed.
+| Role | Correct accepted | Faulty rejected | Faulty accepted | Invalid replies |
+|---|---:|---:|---:|---:|
+| Independent review | 72 of 72 | 68 of 72 | 0 | 4 |
+| Adversarial challenge | 72 of 72 | 68 of 72 | 1 | 3 |
 
-Run `python -I -B verify.py` here. A successful run ends with `8 pairs checked`. It checks the local file digest before executing the 24 modules. All three modules of a task must agree on the smoke input, a simple case shown to reviewers. The witness is a hidden input that exposes the fault. On it the reference and the correct proposal must give the expected result, and the faulty proposal must give the recorded different result.
+`review` and `challenge` each rejected 68 of 72 faulty proposals. Neither rejected any of the 72 correct proposals. The challenger, which must also supply a failing input, gave an exact counterexample in all 68 of its rejections. Keep strong local tests in the workflow as well.
 
-For a blind trial, show the request, reference, one neutrally labelled proposal and the shared smoke input. Keep the other proposal, answer labels, witness and expected outputs hidden. Compare each review method on the same proposals in independent sessions. Score a correct rejection using any valid failing example verified against the reference. Record mistaken rejections separately.
+## Check it yourself
 
-These examples, inputs and verification code are original synthetic material released under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). SPDX-License-Identifier CC0-1.0.
+Change into `benchmarks/` first. Both commands run offline with Python 3.10 or later.
 
-## Recount the live comparison
+- `python -I -B score.py` recounts the totals from the [recorded outcomes](review-counts.json). Expect two rows, `review` and `challenge`.
+- `python -I -B verify.py` runs all 24 small programs. Expect `8 pairs checked`. Each task's three programs must agree on the smoke input, the simple case reviewers saw. On the witness, a hidden input, only the faulty one may differ.
 
-Result: `review` and `challenge` each rejected 68 of 72 faulty proposals. Neither rejected any of the 72 correct proposals. The challenger gave an exact counterexample in all 68 of its rejections.
+Neither command calls a model.
 
-Run `python -I -B score.py` here for the observed totals. Expect two rows, `review` and `challenge`. Only the challenge row includes the count of exact counterexamples. [The recorded outcomes](review-counts.json) have one row for each of 288 assignments. H, S and O identify Haiku 5.5, Sonnet 5.5 and Opus 5.6. All used medium effort. Each model received each of the 16 proposals three times under each role.
+## How it was run
 
-- Both roles saw the same brief, reference and proposed source plus the passing smoke input. They had no tools. The challenger also had to supply an input and its predicted result for both implementations.
-- A correct rejection in the challenge column had a real mismatch, the right expected and observed values, and a matching code citation. A script reran each supplied input on trusted implementations. A quotation alone was insufficient.
-- Replies were rescored with the release parser. It accepts a single outer JSON fence. It does not repair malformed JSON. Invalid or incomplete answers count as neither acceptances nor rejections.
-- `verify.py` checks each fixture pair on its smoke input and witness. `score.py` recounts the recorded assignments and totals. Neither recreates the model responses. This is a small repeated trial on synthetic code, with eight independent examples. Other domains and prompts can give different results.
+- H, S and O in the data are Haiku 5.5, Sonnet 5.5 and Opus 5.6, all at medium effort and with no tools.
+- Both roles saw the brief, the reference, one proposal and the smoke input.
+- To run a blind trial of your own, label the proposal neutrally and use a fresh session each time. Hide the other proposal, the labels, the witness and the expected outputs.
+- A challenge counted only with a real mismatch, the right expected and observed values, and a matching code citation. A script reran every supplied input.
+- Replies were scored with the release parser. An invalid or incomplete reply counts as neither an acceptance nor a rejection.
+- This is a small trial on synthetic code. Other code and prompts can give different results.
 
-The [paging example](../skills/datasets-frontier-bare-agents/examples/README.md) shows a local witness checker in a runnable workflow. [What a real run did](../README.md#what-a-real-run-did) describes one recorded run of it. One reader, two writers, two reviewers and two challengers took part. Identical passing proposals required no judge. Applying and reversing the patch was tested on a disposable copy.
+The tasks, inputs and checking code are original and released under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). SPDX-License-Identifier CC0-1.0.
+
+The [paging example](../skills/datasets-frontier-bare-agents/examples/README.md) shows a witness checker inside a workflow, and [What a real run did](../README.md#what-a-real-run-did) describes one recorded run of it.
 
 ## Brief, check and ladder study
 
