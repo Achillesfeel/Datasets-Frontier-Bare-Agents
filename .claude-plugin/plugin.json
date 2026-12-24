@@ -1,7 +1,7 @@
 {
   "name": "datasets-frontier-bare-agents",
   "displayName": "Datasets-Frontier-Bare-Agents",
-  "version": "2.8.3",
+  "version": "2.8.4",
   "description": "Match the shape to the job: a pair of agents for a small change, a checked workflow or contest for a bigger one. Plan the cost first, compare proposals and check evidence with Prefetch.",
   "author": {
     "name": "Datasets Frontier"
