@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.8.4
 
-No script changed.
+No script changed, except the version pair the example job maker looks for: Prefetch 1.13.0.
 
 - 183 test files are now 12, in `tests/` instead of the skill's `scripts/` folder. 19 tests that only checked other tests are gone.
 - The README and the benchmark page are shorter. Older entries here now link to their full lists of small fixes.
