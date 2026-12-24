@@ -111,7 +111,7 @@ This cap fits up to three packets.
 - `--cap-usd` refuses a batch over the limit before any probe.
 - `--max-output-tokens` defaults to 32,000.
 - `--timeout` defaults to 900 seconds per agent. The probe gets the same limit, at most 300 seconds.
-- `--out-dir` defaults to `answers` beside the first packet.
+- `--out-dir` defaults to `answers` beside the first packet. One run at a time may use it: a second is refused with exit 5 before it spends. `run.lock` stays in the folder and does no harm.
 - `--pass-env NAME` passes one more environment variable. Repeat it as needed.
 - Prompt caching is off, because an agent that answers in one turn never reads its cache back. An answer longer than `--max-output-tokens` takes another turn, which then pays for the whole packet again at the plain price: raise the limit for long answers. To turn it on, set `DISABLE_PROMPT_CACHING=0` and add `--pass-env DISABLE_PROMPT_CACHING`.
 
@@ -277,7 +277,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 | 0 | Every agent finished its launcher checks | Judge the work |
 | 2 | Bad option or input, cap exceeded, or unconfirmed one-shot count | Fix the named input |
 | 4 | Unreadable doer prompt, or `--per-key` without `--key-file` | Fix the input |
-| 5 | No `claude` on PATH, or a doer folder, count or skill discovery problem | Read the message, then fix it |
+| 5 | No `claude` on PATH, another one-shot run using the answers folder, or a doer folder, count or skill discovery problem | Read the message, then fix it |
 | 10 | An agent failed, or a plan found an oversize packet | Rerun only failed work, or split the packet |
 | 11 | A usage, rate or model limit, read from stderr or the CLI's error events and never from an answer, stopped new starts | Wait or choose an approved model, then run unfinished work |
 | 12 | The probe failed or loaded too much | Fix the login or find the extra context |

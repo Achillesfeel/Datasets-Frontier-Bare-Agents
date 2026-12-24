@@ -600,3 +600,27 @@ def probe(cmd: list[str], *, env: dict, timeout: float, cwd: Path | None = None,
         return {"error": f"probe worker gave no result with a token count (exit {proc.returncode}): {detail}",
                 "limit_hit": limit_hit(proc.stderr, proc.stdout), "cost_usd": outer.get("total_cost_usd")}
     return {"input_tokens": tokens, "cost_usd": outer.get("total_cost_usd")}
+
+
+@contextlib.contextmanager
+def only_run(out):
+    """Hold an output folder for one run: True, or False when another run has it. The system drops the lock when the
+    process dies, so a crash never blocks the next run. run.lock itself stays and means nothing on its own."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "run.lock", "a", encoding="utf-8") as f:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            if os.name == "nt":
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)

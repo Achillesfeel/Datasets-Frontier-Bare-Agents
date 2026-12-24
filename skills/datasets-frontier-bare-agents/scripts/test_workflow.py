@@ -148,7 +148,7 @@ class Workflow(unittest.TestCase):
             "repair/retry": write("ok"),
             "recheck/retry": APPROVE,
             "challenge/w1": trace("clear"),
-            "challenge/w2": trace("clear"),
+            "challenge/w2": trace("clear", "okay"),
             "rechallenge/retry": trace("clear"),
             "adjudicate/w1": trace("sustain"),
             "write/rung1": write("ok"),
@@ -346,6 +346,8 @@ class Workflow(unittest.TestCase):
         self.job.update(recipe="adversarial")
         self.answers["challenge/w1"] = trace("challenge")
         self.answers["write/w1"] = write("okay")
+        for stage in ("challenge/w1", "adjudicate/w1"):  # The proposed line reads "okay", and a quote is the whole line.
+            self.answers[stage] = dict(self.answers[stage], quote="okay")
         result = self.execute()
         self.assertEqual(result["selected"], "retry")
         self.assertIn("rechallenge", [s["stage"] for s in result["stages"]])
@@ -446,6 +448,8 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
     def test_local_witness_blocks_incorrect_clear(self):
         self.witness()
         self.answers["write/w1"] = write("okay")
+        for stage in ("challenge/w1", "adjudicate/w1"):  # The proposed line reads "okay", and a quote is the whole line.
+            self.answers[stage] = dict(self.answers[stage], quote="okay")
         self.assertEqual(self.execute(6)["reason"], "witness blocked w1, exit 0")
 
     def test_local_witness_disproves_objection(self):
@@ -460,6 +464,8 @@ ledger.write_text("```json\n" + ledger.read_text() + "```\n")
         self.witness()
         self.answers["challenge/w1"] = trace("challenge")
         self.answers["write/w1"] = write("okay")
+        for stage in ("challenge/w1", "adjudicate/w1"):  # The proposed line reads "okay", and a quote is the whole line.
+            self.answers[stage] = dict(self.answers[stage], quote="okay")
         result = self.execute()
         self.assertEqual(result["candidates"]["w1"]["witness_exit"], 0)
         self.assertEqual(result["selected"], "retry")

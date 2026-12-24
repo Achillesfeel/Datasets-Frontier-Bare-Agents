@@ -63,6 +63,13 @@ def evidence(row, label, findings):
     return place, where, None if "says" in absent else says
 
 
+def spelling(row):
+    """The path as the row spells it, with only separators and dot segments made alike. A path with a drive or a share is
+    a Windows one, where case never tells two files apart."""
+    path = ntpath.normpath(row["path"]) if isinstance(row.get("path"), str) else ""
+    return ntpath.normcase(path) if ntpath.splitdrive(path)[0] else path
+
+
 def check(finders, synthesis):
     require(isinstance(finders, list), "finders must be a JSON list")
     require(isinstance(synthesis, list), "synthesis must be a JSON list")
@@ -75,10 +82,12 @@ def check(finders, synthesis):
         key = row_id(row.get("id"), label)
         require(key not in by_id, f"duplicate finder ID {short(key)} at {label}")
         place, where, says = evidence(row, label, findings)
-        by_id[key] = (place, where, says)
+        by_id[key] = (place, where, says, spelling(row))
         if place is not None and says is not None:
-            first, spot, opinion = first_at.setdefault(place, (label, where, says))
-            if opinion != says:
+            first, spot, opinion, spelled = first_at.setdefault(place, (label, where, says, spelling(row)))
+            if opinion != says and spelled != spelling(row):
+                findings.append(f"CASE DIFFERS {spot} in {first} and {where} in {label}: one file, or two?")
+            elif opinion != says:
                 findings.append(f"FINDERS DISAGREE {spot} between {first} and {label}")
 
     for n, row in enumerate(synthesis, 1):
@@ -95,11 +104,13 @@ def check(finders, synthesis):
         if key not in by_id:
             findings.append(f"UNKNOWN ROW {short(key)} in {label}")
             continue
-        source, source_where, opinion = by_id[key]
+        source, source_where, opinion, spelled = by_id[key]
         if place is not None and source is not None and place != source:
             findings.append(
                 f"WRONG PLACE {short(key)} in {label}: cites {where}, finder has {source_where}"
             )
+        elif place is not None and source is not None and spelling(row) != spelled:
+            findings.append(f"CASE DIFFERS {short(key)} in {label}: cites {where}, finder has {source_where}. One file, or two?")
         if says is not None and opinion is not None and says != opinion:
             spot = source_where or where
             advice = f"re-read {spot}" if spot else "no complete place to re-read"

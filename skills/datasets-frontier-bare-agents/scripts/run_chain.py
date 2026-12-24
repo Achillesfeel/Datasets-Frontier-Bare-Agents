@@ -82,6 +82,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import bare  # noqa: E402
 from bare import ONESHOT_PROBE_USD  # noqa: E402
 STAGES = ["w1", "w2", "w3", "w4"]
 TIER_OF = {"w1": "readers", "w2": "writers", "w3": "reviewers", "w4": "deciders"}
@@ -325,23 +326,11 @@ def load_bridge(path):
 
 @contextlib.contextmanager
 def only_run(out):
-    """Hold the output folder for one run. The system drops the lock if the process dies, so a crash never blocks a resume."""
-    out.mkdir(parents=True, exist_ok=True)
-    with open(out / "run.lock", "a", encoding="utf-8") as f:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (BlockingIOError, PermissionError):
+    """Hold the output folder for one run, or stop."""
+    with bare.only_run(out) as mine:
+        if not mine:
             raise Stop(2, f"another run is using the output folder {out}. Nothing started.")
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        yield
 
 
 def own_lines(a):

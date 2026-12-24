@@ -356,7 +356,7 @@ A challenger sees the request, original files and proposed files without the
 writer's explanation or reviewer verdict. It supplies `status`, `input`,
 `expected`, `observed`, `file`, `line`, `quote` and `reason`. The three values for
 the case can be native JSON. `observed` is the challenger's prediction.
-A citation must occur on that line in the proposed copy. A `clear` result
+A citation must occur on that line in the proposed copy, and be the whole line or at least 8 characters of it. A `clear` result
 requires matching expected and observed values. A `challenge` requires a
 mismatch. Malformed or insufficient evidence blocks the run.
 
