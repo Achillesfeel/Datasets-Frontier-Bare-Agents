@@ -97,4 +97,4 @@ Only if the earlier `bare-agents` plugin is installed: switch to `datasets-front
 
 Run `python -m pytest -q -rs skills/datasets-frontier-bare-agents/scripts` from the repo with pytest installed. The tests use local fixtures. A good run ends with a line that says `passed` and does not say `failed` or `error`. `-rs` lists each skipped test with its reason. Check those reasons for platform and model requirements.
 
-**2.8.1** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)
+**2.8.2** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Changelog](CHANGELOG.md) · [Earlier public source](https://github.com/Achillesfeel/bare-agents/tree/7d3690236fd6533ea835436cd4140c09f5295e2f) · [MIT licence](LICENSE)

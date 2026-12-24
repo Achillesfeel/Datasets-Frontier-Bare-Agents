@@ -271,7 +271,7 @@ def packet_list(packet: list[str] | None, packets_dir: str | None, glob: str, ou
     logs = ("probes.jsonl", "results.jsonl")
 
     def output_name(p: Path) -> bool:
-        return p.name.endswith((".answer.md", ".recovered.json")) or p.name in logs
+        return p.name.endswith((".answer.md", ".recovered.json")) or p.name in (*logs, "run.lock")
 
     def mac_junk(p: Path) -> bool:   # Finder's .DS_Store, and the AppleDouble ._NAME macOS writes on FAT, exFAT and SMB volumes
         if p.name == ".DS_Store":
@@ -679,6 +679,14 @@ def launch(a, packets, steps, jobs, ceiling):
     except OSError as exc:
         print(f"run_oneshot: cannot use {out_dir}: {exc.strerror or exc}; pass --out-dir to choose another folder", file=sys.stderr)
         return 2
+    with bare.only_run(out_dir) as mine:   # two batches at once would delete and overwrite each other's paid answers
+        if not mine:
+            print(f"run_oneshot: another run is using {out_dir}; nothing was sent. Wait for it, or pass --out-dir to choose another folder", file=sys.stderr)
+            return 5
+        return run_batch(a, packets, steps, jobs, ceiling, out_dir, executable)
+
+
+def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
     names = answer_names(packets, out_dir)
     env = bare.worker_env(a.pass_env)
     env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(a.max_output_tokens)

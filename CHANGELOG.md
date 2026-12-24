@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.2
+
+- **Behaviour change:** one one-shot run at a time may use an answers folder. A second is refused with exit 5 before it spends. Two at once could delete and overwrite each other's paid answers.
+- **Behaviour change:** a challenger's or adjudicator's quote counts only when it is the whole cited line or at least 8 characters of it. A single letter used to pass.
+- **Behaviour change:** `synthesis_check.py` prints `CASE DIFFERS` when a claim and its row name paths that differ only by upper and lower case. Paths with a drive or a share are Windows paths and are still compared without case.
+
 ## 2.8.1
 
 - Every page now covers the two pairs, the job key `context` and Prefetch's one-command fetch: the README, the full guide, the workflow, command and chain pages, and the plugin description. 2.8.0 described them on the skill page and in parts of two reference pages.

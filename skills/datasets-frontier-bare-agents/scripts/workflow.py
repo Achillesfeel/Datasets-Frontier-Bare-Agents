@@ -90,7 +90,7 @@ JUDGE = 'Return only {"choice":"ID","reason":"brief reason"} as one JSON object 
 EVIDENCE = (
     'Return only JSON {"status":"STATUS","input":"specific example","expected":"required result",'
     '"observed":"predicted result from tracing the proposal","file":"path","line":1,'
-    '"quote":"exact nonblank proposed source excerpt","reason":"explain the steps and conclusion"}. '
+    '"quote":"the whole cited line, or at least 8 characters of it, copied exactly","reason":"explain the steps and conclusion"}. '
     "Use the statuses above. Use native JSON for input, expected and observed. Use identical JSON values for matching results. "
     "Cite a line of the proposed copy. Do not claim to have run anything. "
     'If unable to show the trace use only {"status":"insufficient","reason":"why"}.'
@@ -98,6 +98,7 @@ EVIDENCE = (
 # The two pairs, for a small, targeted job: what each step does, with no repair. The chat decides what comes next.
 PAIRS = {"build-review": {"write", "review"}, "read-write": {"read", "write"}}
 CONTEXT_BYTES = 300_000
+CITED = 8  # Characters: a shorter quote counts only when it is the whole line.
 HEADINGS = ("Goal", "Must hold", "Keep")
 BRIEF_WORDS = 120
 BRIEF_BYTES = 4000
@@ -893,7 +894,10 @@ def evidence(reply, files, dispute=None):
     )
     lines = numbered(reply["file"], files[cited(reply["file"], files)])
     n = reply["line"]
-    require(1 <= n <= len(lines) and reply["quote"] in lines[n - 1], "challenge citation does not match")
+    # A letter or a bracket is on almost any line, so it shows nothing: the whole line, or a real part of it.
+    quote = reply["quote"].strip()
+    whole = 1 <= n <= len(lines) and quote == lines[n - 1].strip()
+    require(1 <= n <= len(lines) and quote and reply["quote"] in lines[n - 1] and (whole or len(quote) >= CITED), "challenge citation does not match")
     if dispute is not None:
         require(same(reply["input"], dispute["input"]), "disputed input changed")
     positive, negative = ("rebut", "sustain") if dispute is not None else ("clear", "challenge")

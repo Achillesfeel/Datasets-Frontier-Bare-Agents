@@ -24,8 +24,9 @@ The checker reads two UTF-8 JSON lists. It never opens cited paths or starts a w
 
 - **IDs:** use a whole number or text. `7` and `"7"` match.
 - **Line numbers:** use a whole number from 1 up, written as `8` or `"8"`.
-- **Paths:** capital letters, slash direction and `.` or `..` steps make no difference on any system. `src/gate.py`, `SRC\Gate.py`, `src/./gate.py` and `src/old/../gate.py` all count as the same path.
-- **Paths to check by hand:** `src/Gate.py` and `src/gate.py` count as one file even where they are two. A claim that cites the wrong one can pass, and **FINDERS DISAGREE** can be false. Names with letters such as `é` can look the same and still not match.
+- **Paths:** slash direction and `.` or `..` steps make no difference on any system. `src/gate.py`, `src\gate.py`, `src/./gate.py` and `src/old/../gate.py` all count as the same path. Case makes no difference in a path with a drive or a share, such as `C:/work/a.txt`.
+- **CASE DIFFERS** means two rows name `src/Gate.py` and `src/gate.py`. Look whether that is one file or two, correct the spelling and run it again. It gives exit 1.
+- **Paths to check by hand:** names with letters such as `é` can look the same and still not match.
 - **`says`:** the text must match exactly, including case and spaces.
 - **Messages:** where a message gives an entry's place in a list, such as `synthesis 1`, the first entry is 1.
 

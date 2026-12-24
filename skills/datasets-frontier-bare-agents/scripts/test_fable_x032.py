@@ -55,4 +55,4 @@ def test_x032_unusable_answers_folder_is_refused_before_the_probe(tmp_path, monk
         monkeypatch.setattr(Path, "lstat", lambda self, o=owner: altered(real_lstat(self), 4, o))
         assert ro.launch(a, [packet], "Summarise.", 1, 0.6) == expected
         assert len(probes) == paid
-    assert [p.name for p in answers.iterdir()] == ["probes.jsonl"]
+    assert sorted(p.name for p in answers.iterdir()) == ["probes.jsonl", "run.lock"]
