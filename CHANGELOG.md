@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.3
+
+- The skill description now names the ways people ask for agents: a budget, a swarm, one-shots, or a number of agents on a named model. No script changed.
+
 ## 2.8.2
 
 - **Behaviour change:** one one-shot run at a time may use an answers folder. A second is refused with exit 5 before it spends. Two at once could delete and overwrite each other's paid answers.

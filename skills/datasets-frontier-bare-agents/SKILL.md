@@ -1,6 +1,6 @@
 ---
 name: datasets-frontier-bare-agents
-description: "Scripts that launch paid, separate model runs. Use when someone asks for subagents, parallel or independent readers or reviewers, a second opinion from another model, a delegated worker that edits and tests, a model chain, or a patch drafted, reviewed, challenged or chosen from several attempts by separate model runs. Skip it for small lookups, mechanical edits, an ordinary code change you can make and test yourself, or a passing mention of agents."
+description: 'Scripts that launch separate model runs, paid from a budget. Use when the user gives a budget for agents or says you may use them, asks for a swarm, a hyperscale run, one-shots or a number of Haiku, Sonnet, Opus or Fable agents, readers, reviewers or builders, or wants a second opinion from another model, a delegated worker that edits and tests, a model chain, or a patch drafted, reviewed, challenged or chosen from several attempts by separate runs. Skip it for small lookups, mechanical edits, an ordinary code change you can make and test yourself, or a passing mention of agents.'
 ---
 
 # Bare Agents
