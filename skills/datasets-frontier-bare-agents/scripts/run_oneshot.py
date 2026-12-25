@@ -271,7 +271,7 @@ def packet_list(packet: list[str] | None, packets_dir: str | None, glob: str, ou
     logs = ("probes.jsonl", "results.jsonl")
 
     def output_name(p: Path) -> bool:
-        return p.name.endswith((".answer.md", ".recovered.json")) or p.name in (*logs, "run.lock")
+        return p.name.endswith((".answer.md", ".recovered.json")) or p.name in (*logs, "run.lock") or bool(PART.fullmatch(p.name))
 
     def mac_junk(p: Path) -> bool:   # Finder's .DS_Store, and the AppleDouble ._NAME macOS writes on FAT, exFAT and SMB volumes
         if p.name == ".DS_Store":
@@ -373,6 +373,9 @@ def recovered_path(out: Path) -> Path:
     return out.with_name(out.name.removesuffix(".answer.md") + ".recovered.json")
 
 
+PART = re.compile(r"[0-9a-f]{6}\.part")
+
+
 def part_path(out: Path) -> Path:
     """Where an answer is written before it is moved onto `out`: a name no longer than the shortest answer name, so
     a write that fitted the name limit before still does."""
@@ -422,10 +425,11 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
     cli_text = synthetic or bool(result and result.get("is_error") and text == result.get("result"))   # an error sentence: it belongs in the row's error only
     if text and not cli_text:
         # written beside the answer and moved over it only when whole: a failed write must not empty an earlier answer
-        part = part_path(out)
+        part, whole = part_path(out), False
         try:
             with part.open("w", encoding="utf-8", newline="\n") as f:   # Path.write_text takes newline= only from 3.10
                 f.write(text)
+            whole = True
             for wait_s in (0.05, 0.1, 0.2, 0.4, None):   # Windows: a scanner can hold the new file for a moment
                 try:
                     os.replace(part, out)
@@ -436,12 +440,13 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
                     time.sleep(wait_s)
             row["answer_bytes"] = len(text.encode("utf-8"))
         except OSError as exc:   # the agent is already paid for: keep its row
-            write_error = f"cannot write the answer {out}: {exc}"
-        finally:   # also on Ctrl+C; after a good move there is nothing left to remove
-            try:
-                part.unlink(missing_ok=True)
-            except OSError:
-                pass
+            write_error = f"cannot write the answer {out}: {exc}" + (f"; the text received is kept in {part}" if whole else "")
+        finally:   # also on Ctrl+C. A whole answer that could not be moved is paid for: only a half-written one goes
+            if not whole:
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
     def noted(error: str) -> str:   # a failed write must show on every error return, not only the last
         return f"{error}; {write_error}" if write_error else error
 

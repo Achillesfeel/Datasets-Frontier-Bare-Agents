@@ -132,7 +132,7 @@ This cap fits up to three packets.
 - `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error.
 - After a usage limit, each packet that never started gets a row with `"ok": false` and the error `not started: usage limit`. Rerun the packets whose rows have `"ok": false`.
 - The answer for `batch-0001.md` goes to `batch-0001.answer.md`. Duplicate names gain a folder name or number.
-- A failed row can still have a partial answer file. Check `"ok": true` first.
+- A failed row can still have a partial answer file. Check `"ok": true` first. When a finished answer cannot be moved into place, the row names the `.part` file that holds it. If the error starts with `cannot write the answer`, rename that file to use it, and check a `--contract` answer yourself first. After any other error the text may be cut off.
 - A timeout leaves the cost unknown.
 - A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the probe included. After Ctrl+C no further packet is sent.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
@@ -179,7 +179,7 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - It then switches off every other listed skill in that working folder's `.claude/settings.json`. Your user settings stay unchanged.
 - Discovery runs before the probe, has a 120-second limit and sits outside the printed ceiling.
 - Working folders cannot sit inside each other when skills are on, or overlap a skill source.
-- A skilled launch excludes detected ancestor memory files. This does not remove instructions in the job itself.
+- A skilled launch excludes the memory files and `.claude/rules` folders it finds above the job. This does not remove instructions in the job itself.
 
 ### Read doer receipts
 

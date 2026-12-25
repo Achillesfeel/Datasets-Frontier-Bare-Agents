@@ -50,6 +50,7 @@ It gives three settings, **low**, **middle** and **upper**. Use middle only when
 - **Check before you launch.** See what is already running and what earlier readers produced. When told to stop launching, consolidate and list the remaining gaps.
 - **Check the inputs are not empty** before you fire, because a batch can report "finished" on empty files.
 - **Keep the chat that owns a running wave open**, and start waves from a terminal, not a hidden process. An orphaned wave's shells open windows.
+- **Stopping a chat's shell may not stop its launcher**, which can go on spending up to its cap. Before you say a wave has ended, check that no `run_oneshot.py`, `run_tool_worker.py`, `run_chain.py` or `workflow.py` of yours is left, and stop it by its process id.
 - **The user's guard hooks go with every doer.** The launcher prints how many.
 - **Agents spend the user's plan**, on the login `CLAUDE_CONFIG_DIR` names. After a usage limit (exit 11), rerun only the unfinished ones. `--key-file` and `--per-key` limit how many doers work on one project at once. They have nothing to do with API keys.
 - **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the last confirm call of the run's final checking pass has returned. The agents inside do not use it.

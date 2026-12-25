@@ -1162,6 +1162,27 @@ def test_a_worker_folder_keeps_its_own_memory_files(tmp_path):
     assert (tmp_path.resolve() / "CLAUDE.md").as_posix() in found
 
 
+def test_rules_above_a_worker_are_left_out_and_its_own_are_kept(tmp_path):
+    job = tmp_path / "top" / "job"
+    for folder in (tmp_path / "top", job):
+        (folder / ".claude" / "rules").mkdir(parents=True)
+    found = tw.parent_memory_files([job])
+    top = tmp_path.resolve() / "top"
+    assert (top / ".claude" / "rules").as_posix() + "/**" in found, "a rules folder above the worker still loads"
+    assert not [p for p in found if Path(p).is_relative_to(top / "job")]
+
+
+def test_rules_under_a_folder_with_glob_characters_are_left_out(tmp_path):
+    # With the plain name in the pattern, a real worker under "odd [x] (y)" still read the rules above it.
+    top = tmp_path / "odd [x] (y) {z}"
+    (top / "job").mkdir(parents=True)
+    (top / ".claude" / "rules").mkdir(parents=True)
+    (top / "CLAUDE.md").write_text("outside", encoding="utf-8")
+    found = [p for p in tw.parent_memory_files([top / "job"]) if "odd" in p]
+    assert found == [tmp_path.resolve().as_posix() + "/odd ?x? ?y? ?z?/.claude/rules/**",
+                     (top.resolve() / "CLAUDE.md").as_posix()]
+
+
 @pytest.mark.parametrize("raw", [b"", b'{"skillOverrides": {"kept": "of', "{}".encode("utf-16")],
                          ids=["empty", "half-written", "utf-16"])
 @pytest.mark.parametrize("call", ["hide", "unhide"])
