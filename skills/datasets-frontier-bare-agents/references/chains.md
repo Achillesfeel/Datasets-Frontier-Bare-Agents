@@ -164,7 +164,7 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 | Exit | Meaning |
 |---|---|
 | 0 | Command completed |
-| 1 | `apply` skipped one or more edits and the target is partly edited. List each `NOT APPLIED` line of the newest report in `final/APPLY.md`, which comes first, report them with their reasons and stop. Leave them to the user |
+| 1 | `apply` skipped one or more edits and the target is partly edited. List each `NOT APPLIED` line of the newest report in `final/APPLY.md`, which comes first, with its reason. Place an edit by hand only when it was skipped for its `before` text, that text has plainly moved to one place, and `after` goes in unchanged. Then check the file, and do not run `apply` on that target again, because it can put the same edit in twice. Report every other skipped edit and leave it. Make no new edits, because nobody has reviewed them |
 | 2 | Invalid input, changed data or missing prerequisite |
 | 3 | Over the cap, no agents started |
 | 4 | Launcher failed, no answers succeeded or decisions were incomplete |

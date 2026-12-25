@@ -200,9 +200,11 @@ assert, any other error or a module that cannot load prints one line and exits 1
    unset it falls back to `model`, and Haiku could not draft a usable check for about
    half the jobs. The job needs no `check` yet. `plan` and `run` require one.
 2. Read `CHECK.draft.py` in `output` and compare each assert with the brief. If an
-   assert disagrees with the brief, or `"compiles"` is `false`, stop: show the user
-   the difference, add the missing decision to the brief and draft again. Only then
-   point `check` at it. **It is model-written code**, and a build copy is not a
+   assert disagrees with the brief, or `"compiles"` is `false`, do not use it.
+   Settle the difference from what the user typed, or ask if it is not there. Add
+   the decision to the brief, draft again and say what you added. Drafting again is
+   another paid call: run it only within spend the user has approved, otherwise ask.
+   Only then point `check` at it. **It is model-written code**, and a build copy is not a
    sandbox. The command never runs it. `"compiles": true` means only that the file
    parses. `"compiles": false` means the file does not parse or, in the function
    form, that the reply is not just that function. That second case comes with a warning.
@@ -210,7 +212,9 @@ assert, any other error or a module that cannot load prints one line and exits 1
    a fresh `output`, then plan and run. Nothing continues from a draft.
 
 Exit 6 with verdict `undecided` means a decision is missing and no script was
-written. Settle it with the user, add it to the brief and draft again.
+written. Settle it from what the user typed, or ask if it is not there. Add it to the brief
+and draft again. That is another paid call: run it only within spend the user has
+approved, otherwise ask.
 
 ## Plan first
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.5
+
+- The skill page, the examples and each run's summary say when `selected.patch` may be applied without asking: the user asked for the change to be made, the check passes, it can be undone and it touches no client or private data. A run still only writes a proposal.
+- When a drafted check is wrong or a decision is missing, the workflow guide says to settle it from what the user typed, and to ask only when it is not there. Drafting again still needs approved spend. An undecided run's summary says the same.
+- When `run_chain.py apply` skips an edit, the chain guide says when the same approved edit may be placed by hand: its text has plainly moved to one place and it goes in unchanged. Every other skipped edit is reported and left, and `apply` is not run on that target again.
+- The example job maker looks for Prefetch 1.13.1. Apart from the summary wording, no script changed.
+
 ## 2.8.4
 
 No script changed, except the version pair the example job maker looks for: Prefetch 1.13.0.

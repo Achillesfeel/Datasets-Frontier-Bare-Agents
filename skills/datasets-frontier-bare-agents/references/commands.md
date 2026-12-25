@@ -89,7 +89,7 @@ Each figure covers 99 of 100 good answers, rounded up. Prices are from December 
 | 100 to 250 kB | not enough runs | $0.60 | $1.00 | $2.30 |
 | 250 to 600 kB | not enough runs | $1.00 | not enough runs | not enough runs |
 
-One-shots stopped paying for a prompt cache in 2.8.0, and these figures come from runs before that, so they are on the high side. Keep them until new runs replace them.
+One-shots stopped paying for a prompt cache in 2.8.0, and these figures come from runs before that, so they are on the high side. Use them until you have figures from newer runs.
 
 The budget is a ceiling, not the price: half of the Opus answers from 20 to 50 kB cost under 15 US cents.
 
