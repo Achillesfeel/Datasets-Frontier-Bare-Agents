@@ -80,7 +80,7 @@ Yes. Eight faulty fixes all passed a quick check. In 72 Claude reviews of those 
 - [Chains](skills/datasets-frontier-bare-agents/references/chains.md) pass checked findings between models.
 - [Synthesis checks](skills/datasets-frontier-bare-agents/references/synthesis.md) compare claims with evidence rows.
 
-Running a job needs Claude Code, an authorised account and a spending limit. Use only checkers you trust: a working copy does not keep generated code away from your secrets, files or network. Review a patch before you apply it.
+Running a job needs Claude Code, an authorised account and a spending limit. Use only checkers you trust: a working copy does not keep generated code away from your secrets, files or network. Review a patch before it is applied.
 
 ## Run the tests
 
@@ -91,4 +91,4 @@ python -m pytest -q -rs tests
 
 There is one test file for each script, and one each for shared rules, the examples and the benchmark. They work offline and call no model. `-rs` lists each skipped test and why, such as a check that needs Linux.
 
-**2.8.4** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Full guide](skills/datasets-frontier-bare-agents/references/full-guide.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)
+**2.8.5** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Full guide](skills/datasets-frontier-bare-agents/references/full-guide.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)

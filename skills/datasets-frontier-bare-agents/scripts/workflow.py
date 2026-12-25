@@ -1776,7 +1776,7 @@ class Run:
         if verdict == "fix":
             lines += [
                 "Review [the proposed patch](selected.patch) and [the fresh check log](builds/final/check.log).",
-                "The runner left the originals alone. Get separate approval before applying, sending or publishing.",
+                "The runner left the originals alone. Apply the patch without asking only when the user asked for the change to be made, the check passes and it can be undone. Always ask when it touches client or private data. Get separate approval before sending or publishing.",
                 "",
             ]
         if verdict == "draft":
@@ -1791,7 +1791,7 @@ class Run:
                 "",
             ]
         if verdict == "undecided":
-            lines += ["Settle this with the user, add the answer to the brief, then draft again in a fresh `output`.", ""]
+            lines += ["Settle this from what the user typed, or ask if it is not there. Add the answer to the brief, then draft again in a fresh `output`. That is another paid call: run it only within spend the user has approved, otherwise ask.", ""]
         if drafting:
             lines += [f"- Warning: {summary_text(w)}" for w in self.warnings] + [""] * bool(self.warnings)
         probes = sum(c["name"] == "probe" for c in self.calls)

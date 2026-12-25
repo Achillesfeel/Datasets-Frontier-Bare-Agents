@@ -116,6 +116,6 @@ An agent holding a big packet should answer in one turn with no tools: any tool 
 - Match quotes to the live source, then test behaviour.
 - Run [`scripts/synthesis_check.py`](references/synthesis.md) on structured claims. The script does not read the claim's words, so a pass does not prove the wording. When two values conflict, re-read the source line. The source wins.
 - Run only trusted checkers. A copy is not a sandbox, so isolate generated code from credentials, private data and external access.
-- Workflows write proposals to a new folder. Get the user's approval before applying `selected.patch`.
+- Workflows write proposals to a new folder. For `selected.patch`: apply it without asking when the user asked for the change to be made, the check passes and it can be undone, as in a clean Git tree. Otherwise ask first, and always ask when it touches client or private data. Then say what changed.
 
 See the [full guide](references/full-guide.md) for more detail.
