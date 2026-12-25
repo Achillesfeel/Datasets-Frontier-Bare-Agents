@@ -93,12 +93,16 @@ def ancestor_excludes(folders: list[Path]) -> list[str]:
 
 
 def parent_memory_files(folders: list[Path]) -> list[str]:
-    """The memory files that exist above the worker folders, never one inside a worker folder. Checked, never read."""
+    """The memory files and rules folders that exist above the worker folders, never one inside a worker folder.
+    Checked, never read. A rules folder is given as a glob pattern for every file in it, as claudeMdExcludes takes
+    it. A character of its path that a glob would read as its own is given as `?`, which matches any one character."""
     names = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
     roots = {Path(folder).resolve() for folder in folders}
     parents = {parent for root in roots for parent in root.parents}
     found = {parent / name for parent in parents for name in names if os.path.isfile(parent / name)}
-    return sorted(path.as_posix() for path in found if not roots.intersection(path.parents))
+    rules = {parent / ".claude/rules" for parent in parents if os.path.isdir(parent / ".claude/rules")}
+    return sorted(re.sub(r"[][(){}*?\\]", "?", path.as_posix()) + "/**" if path in rules else path.as_posix()
+                  for path in found | rules if not roots.intersection(path.parents))
 
 
 def write_guard_settings(hooks: list, excludes: list[str] | None = None) -> Path | None:
@@ -934,7 +938,7 @@ def main() -> int:
         print(f"run_tool_worker: guards: {len(hooks)} PreToolUse hook group(s) from the user's settings apply to every worker"
               if hooks else "run_tool_worker: guards: no PreToolUse hooks in the user's settings, so none apply", file=sys.stderr)
         if excludes is not None:
-            print(f"run_tool_worker: {len(excludes)} parent memory file(s) left out of every worker", file=sys.stderr)
+            print(f"run_tool_worker: {len(excludes)} parent memory file(s) or rules folder(s) left out of every worker", file=sys.stderr)
         return run_all(a, cmd, folders, keep, template)
     finally:
         if guards:

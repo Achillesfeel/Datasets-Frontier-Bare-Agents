@@ -12,6 +12,7 @@ Give a bare doer a skill when the skill's method matters to the job. Otherwise u
 - Pick one core skill and start the prompt with its `/name`.
 - Add a helper only when the job needs it. Use at most three skills in total: one core and up to two helpers. Each description is read on every turn. With `--skill`, doers have started at 7,592 to 10,109 tokens (about 9,900 with two skills and five tools), against 12,300 for `--skills on` with nothing trimmed.
 - Read each `SKILL.md` first, including its approval rules.
+- Give Haiku a skill only when the job needs it. On 48 repair runs each it passed 15 with a skill and 24 without. Part of the loss was answers it returned in the wrong form. Sonnet and Opus did no better with one.
 
 |Option|What loads|
 |---|---|
@@ -26,7 +27,7 @@ Prefer `--skill`. It also tells the agent to start the named skills without aski
 - Copy the job into a fresh folder, away from any repository you value.
 - Never nest job folders or overlap them with skill sources.
 - Check the copy's `.claude/settings.json` and `CLAUDE.md`, because both can load.
-- Expect parent memory files to be left out.
+- Expect parent memory files and parent `.claude/rules` folders to be left out.
 - Use another fresh copy when you change skills. Old files and off switches persist.
 
 A copied job is not a sandbox. Bash can reach other files and the network. Your `PreToolUse` guards still apply.
@@ -117,7 +118,7 @@ These are starting points. Supply the skills yourself. Only the Debugger was con
 |CI reader|`gha-log-reader`|`debugging`|Inspector|sonnet|
 |Deep reader|`deepread`|`writing-clearly-and-concisely`|Reporter|sonnet|
 |Source checker|`source-audit`|None|Reporter + `WebFetch`|sonnet|
-|Editor|`writing-clearly-and-concisely`|None|Reporter + `Edit`|haiku|
+|Editor|`writing-clearly-and-concisely`|None|Reporter + `Edit`|sonnet|
 |Planner|`writing-plans`|`spec-driven-development`|Reporter|opus|
 |Skill tester|`skill-creator`|`debugging`|Builder|sonnet|
 |Grader|`self-eval`|None|Reader|opus|

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.6
+
+- `run_oneshot.py` keeps a finished answer that it cannot move into place, such as when another program locks the answer file on Windows while the agent runs. The row names the `.part` file that holds it, and a later run does not send that file as a packet. It used to delete the only copy of a paid answer.
+- With skills on, `run_tool_worker.py` leaves out the `.claude/rules` folders above a job. A real worker used to load them, although `CLAUDE.md` files above the job were left out.
+- The guides say to give Haiku a skill only when the job needs it, that stopping a chat's shell may not stop its launcher, and what to do with a `.part` file.
+- A test now checks every local link in the guides. No link was broken. The example job maker looks for Prefetch 1.13.2.
+
 ## 2.8.5
 
 - The skill page, the examples and each run's summary say when `selected.patch` may be applied without asking: the user asked for the change to be made, the check passes, it can be undone and it touches no client or private data. A run still only writes a proposal.

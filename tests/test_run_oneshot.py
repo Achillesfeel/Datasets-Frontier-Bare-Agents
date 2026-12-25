@@ -1047,6 +1047,35 @@ def test_failed_write_leaves_the_earlier_answer_whole(tmp_path, monkeypatch):
     assert [p.name for p in folder.iterdir()] == ["p.answer.md"], "a half-written file was left behind"
 
 
+def test_a_locked_answer_file_keeps_the_paid_answer(tmp_path, monkeypatch):
+    packet, folder = tmp_path / "p.md", tmp_path / "answers"
+    folder.mkdir()
+    out = folder / "p.answer.md"
+    packet.write_text("a packet", encoding="utf-8")
+    out.write_text("the earlier answer", encoding="utf-8")
+    reply_with(monkeypatch, GOOD | {"result": "the new paid answer"})
+
+    def locked(src, dst):
+        raise PermissionError(13, "The process cannot access the file", str(dst))
+
+    monkeypatch.setattr(ro.os, "replace", locked)
+    monkeypatch.setattr(ro.time, "sleep", lambda s: None)
+    row = ro.run_one(["claude"], {}, "Do it.", packet, out, 30)
+    kept = [p for p in folder.iterdir() if p != out]
+    assert [p.read_text(encoding="utf-8") for p in kept] == ["the new paid answer"], "the paid answer was deleted"
+    assert row["ok"] is False and str(kept[0]) in row["error"], "the row does not say where the answer is"
+    assert out.read_text(encoding="utf-8") == "the earlier answer"
+
+
+def test_a_kept_part_file_is_not_sent_as_a_packet(tmp_path):
+    answers = tmp_path / "answers"
+    answers.mkdir()
+    (tmp_path / "p.md").write_text("a packet", encoding="utf-8")
+    (tmp_path / "own.part").write_text("a packet of the user's", encoding="utf-8")
+    ro.part_path(answers / "p.answer.md").write_text("a kept answer", encoding="utf-8")
+    assert [p.name for p in ro.packet_list(None, str(tmp_path), "**/*")] == ["own.part", "p.md"]
+
+
 def test_good_write_replaces_the_answer_and_leaves_nothing_else(tmp_path, monkeypatch):
     packet, folder = tmp_path / "p.md", tmp_path / "answers"
     folder.mkdir()
