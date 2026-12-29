@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.8
+
+- The skill page: a checked patch that deletes a file now waits for the user's yes, even when the user asked for the change and the check passes. Cameron, 29 Dec 2026: small edits while building are the agent's call; deleting never is.
+
 ## 2.8.7
 
 - A run answered by a model nobody asked for is no longer counted as done. After a safeguards stop, Claude Code can retry on another model and keep it for the rest of the session, and the result still reads success. `run_oneshot.py` and `run_tool_worker.py` now read the CLI's own swap event. The row gets `ok: false`, a `model_swap` list (`from`, `to`, `why`) and an error naming both models. The answer is kept for a person to read.

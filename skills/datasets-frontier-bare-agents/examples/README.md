@@ -156,6 +156,6 @@ to a new folder instead, then add `--reuse` with the earlier `result/` path to
 both `plan` and `run`. Stages whose inputs are unchanged are not paid again. See
 [Resume after a stop](../references/workflows.md#resume-after-a-stop).
 Apply a change without asking when the user asked for it to be made, the check
-passes and it can be undone. Otherwise ask first, and always ask when it touches
-client or private data. Get separate permission before sending a notice or posting
+passes and it can be undone. Otherwise ask first, and always ask when it deletes a
+file or touches client or private data. Get separate permission before sending a notice or posting
 anything.
