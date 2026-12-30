@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.12
+
+- Correct the one-shot timeout help, distinguish unknown worker and probe costs, and explain inferred recovery and failures retained across chain retries. Recognise the Prefetch 1.15.3 installation alongside earlier pairs.
+
 ## 2.8.11
 
 - Document how Claude Code locates this skill, what a supplied file can do on its own and how to hand a checked job to Prefetch 1.15.2. Keep the 2.8.10, 2.8.9 and 2.8.7 pairings available.

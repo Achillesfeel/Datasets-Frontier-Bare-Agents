@@ -531,8 +531,8 @@ def arguments(argv):
     ap.add_argument("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT,
                     help=f"The longest answer, in tokens (default {DEFAULT_MAX_OUTPUT:,})")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
-                    help=f"Seconds before one agent is stopped (default {DEFAULT_TIMEOUT}). Of 2,400 recorded no-tools runs, 99 in 100 "
-                         "ended inside 65 seconds and the slowest good one took 662; raise it for a strong model writing a long answer")
+                    help=f"Seconds before one agent is stopped (default {DEFAULT_TIMEOUT}). Choose a timeout for the model, "
+                         "effort and expected answer length. See references/commands.md for measured ranges.")
     ap.add_argument("--out-dir", help="Where answers and results.jsonl go (default: `answers` beside the first packet)")
     ap.add_argument("--confirm-count", type=int, help=f"Needed above {CONFIRM_ABOVE} packets: the number of packets")
     ap.add_argument("--pass-env", action="append", default=[], metavar="NAME")
