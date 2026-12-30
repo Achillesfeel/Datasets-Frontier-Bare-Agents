@@ -2,7 +2,7 @@
 
 ## 2.8.12
 
-- Correct the one-shot timeout help, distinguish unknown worker and probe costs, and explain when recovery is inferred. Recognise the Prefetch 1.15.3 installation alongside earlier pairs.
+- Correct the one-shot timeout help, distinguish unknown worker and probe costs, and explain inferred recovery and failures retained across chain retries. Recognise the Prefetch 1.15.3 installation alongside earlier pairs.
 
 ## 2.8.11
 

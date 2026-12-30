@@ -169,13 +169,13 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 | 3 | Over the cap, no agents started |
 | 4 | Launcher failed, no answers succeeded or decisions were incomplete |
 | 5 | Live index unavailable |
-| 6 | Chain completed and `final/` is written, but one or more agents failed in this run. The next tier's packet and `final/SUMMARY.md` name each failed agent |
+| 6 | The chain wrote `final/`, but at least one worker failed in a new or reused stage. `final/SUMMARY.md` gives the count. |
 
-- Exit 0 does not prove that every agent answered. A later `run w2` that resumes after an exit 6 exits 0, and the failure markers stay in its packets. Check those packets for failed agents before `apply`.
-- Read `STOPPED.md` and the stage's `launch.log`. The chain does not retry stages itself.
+- Resuming from `w2` keeps failures from `w1`. To identify missing answers, compare each stage’s `packets/` with its `answers/results.jsonl` and accepted answer files. Include stages reused from earlier attempts.
+- If a run stopped early, inspect `STOPPED.md` when present and the affected stage’s `launch.log`. The chain does not retry stages itself.
 - Reconcile any `in_flight` entry in `progress.json` with `spend.jsonl` before retrying.
 - After exit 4, 5 or 6, report the failed agents and ask whether to retry. Subtract reported spend and [unresolved allowances](#control-cost) from the approved total. Retry only if the remainder covers the `dry` ceiling for the failed stage and all later stages you will rerun.
-- Apply an exit 6 result only when the user accepts the gaps named in `final/SUMMARY.md`.
+- Apply a result from exit 6 only after you have identified the gaps and the user accepts them.
 
 ```sh
 python -I -B scripts/run_chain.py run "JOB/chain.json" w3 --cap-usd 1.70
