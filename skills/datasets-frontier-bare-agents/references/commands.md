@@ -185,7 +185,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 
 ### Read doer receipts
 
-- The launcher checks tool calls in invocation order. For a result-only reply it can check the matching run. If only denials and a turn count are available, it counts the reported denials and estimates the other calls from turns.
+- The launcher uses invocation order when recorded and falls back to the order of tool results. For a result-only reply it can check the matching run. If only denials and a turn count are available, it counts the reported denials and estimates the other calls from turns.
 - The probe must load at most 12,000 tokens, or 15,000 with skills on.
 - Each finished worker writes `result.json` and `stderr.txt` in its folder.
 - `--out` rows hold status, turns, report, cost, models, tool calls and refusals.
