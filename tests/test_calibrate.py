@@ -211,6 +211,8 @@ def test_probe_stays_under_the_windows_handle_limit(monkeypatch):
 
 
 def test_each_unmeasured_reading_is_named(monkeypatch):
+    # A real cgroup can supply free memory even when the simulated host cannot.
+    monkeypatch.setattr(cal, "group_limits", lambda: (None, None))
     prefix = "Not measured on this machine: "
     cases = [
         (14_000, None, None, [prefix + "mains or battery, battery saver"]),
