@@ -145,7 +145,9 @@ Give each doer a fresh, isolated folder with only the job’s inputs. Start with
 
 For jobs that need Git history, separate worktrees of one isolated clone can share that history. In one run, 390 full copies used 20 GB. To create a new worktree within scope, use `git -C "CLONE" worktree add --detach "FOLDER" COMMIT` with a fresh absolute path and a verified revision.
 
-Record the base, diffs, untracked work and receipts. Keep them recoverable before any cleanup. Get specific permission for publishing or removing anything. A commit on a detached HEAD can become difficult to find after the worktree goes.
+Record the base, diffs, untracked work and receipts. Check ignored files for work or evidence worth keeping. Verify that you can recover what you’re keeping before cleanup. Get specific permission for publishing or removing anything.
+
+A commit on a detached HEAD can become difficult to find after the worktree goes. Even a named branch may exist only in the temporary clone. Before removing that clone, verify that the commits you want to keep are reachable in the repository you’re keeping.
 
 The next command starts Claude immediately. For this example, allow US$1.20 for one worker and one probe at US$0.60 each. Use it only within approval.
 
