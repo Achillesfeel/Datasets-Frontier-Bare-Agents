@@ -1062,6 +1062,12 @@ class Prior:
                 if spoilt and len(spoilt) == len(by_name):
                     raise spoilt[0]
                 shown = {name: json.loads(text) for name, text in evidence_text.items()}
+                why = "its earlier adoption did not finish"
+                try:
+                    reused = load(folder / "reused.json")
+                except FileNotFoundError:
+                    reused = {}
+                require(isinstance(reused, dict) and reused.get("state", "accepted") == "accepted", why)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             costs = [row.get("cost_usd") for row in probes + rows]
@@ -1250,11 +1256,14 @@ class Run:
 
     def adopt(self, event, record, folder):
         """Copy a finished batch and mark it. Its cost stays with the run that paid it."""
-        shutil.copytree(record["folder"] / "answers", folder / "answers")
         entry = {k: event[k] for k in ("stage", "batch", "names", "model")} | dict(
             original_usd=float(record["original_usd"]), original_unknown=record["original_unknown"]
         )
-        dump(folder / "reused.json", {"from": self.prior.path.name} | entry)
+        receipt = folder / "reused.json"
+        adoption = {"from": self.prior.path.name} | entry
+        dump(receipt, adoption | {"state": "pending"})
+        shutil.copytree(record["folder"] / "answers", folder / "answers")
+        dump(receipt, adoption | {"state": "accepted"})
         event["reused"] = True
         self.reused.append(entry)
 
