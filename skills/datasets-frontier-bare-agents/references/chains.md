@@ -121,7 +121,7 @@ The syntax is `run_chain.py {dry,run,apply} CONFIG [w1|w2|w3|w4]`. The stage def
 
 - The ceiling adds every scheduled agent's budget and one overhead per stage. It is not a price estimate.
 - Each resumed run gets a new cap. Check `spend.jsonl` first.
-- When the summary line says `N unknown`, N agents gave no cost. Count each as having spent its full `budget_usd` until you find a receipt.
+- In the invocation total, `N unknown` includes missing or unpriced worker and probe receipts. Check each stage’s `results.jsonl` and `probes.jsonl` against `spend.jsonl`. Reserve the applicable worker budget for each unknown worker and the planned probe or launcher overhead for an unknown probe. If you cannot separate them, keep the unresolved stage allowance reserved.
 - Agents mostly spend far less than their budget. In the run below the budgets came to 52.50 dollars and the spend to 4.92 dollars. Set each budget as the most you would accept one agent spending, then set the cap to match.
 
 Measured once: a chain reviewed skill pages in three workflows, five slices each, against nine rules.
@@ -174,7 +174,7 @@ python -I -B "BRIDGE" "INDEX" confirm GUIDE.md 1 "Choose the color for the statu
 - Exit 0 does not prove that every agent answered. A later `run w2` that resumes after an exit 6 exits 0, and the failure markers stay in its packets. Check those packets for failed agents before `apply`.
 - Read `STOPPED.md` and the stage's `launch.log`. The chain does not retry stages itself.
 - Reconcile any `in_flight` entry in `progress.json` with `spend.jsonl` before retrying.
-- After exit 4, 5 or 6, report the failed agents and ask whether to retry. Remaining approval is the approved ceiling minus the spend in `spend.jsonl`, with unknown agents counted as in [Control cost](#control-cost). Retry only when that covers the ceiling `dry` prints for the failed stage, then rerun that stage and everything after it.
+- After exit 4, 5 or 6, report the failed agents and ask whether to retry. Subtract reported spend and [unresolved allowances](#control-cost) from the approved total. Retry only if the remainder covers the `dry` ceiling for the failed stage and all later stages you will rerun.
 - Apply an exit 6 result only when the user accepts the gaps named in `final/SUMMARY.md`.
 
 ```sh

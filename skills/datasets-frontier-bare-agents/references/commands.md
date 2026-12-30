@@ -137,7 +137,7 @@ This cap fits up to three packets.
 - A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the probe included. After Ctrl+C no further packet is sent.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
 - Measured: Haiku found 99 of 100 planted markers in packs from 0.5 to 2.3 MB of code, in 12 to 30 seconds each. Twelve of sixteen 2 MB packs of run notes were refused as too long (about 1.1 to 1.27 million tokens). Split in two, about 0.5 to 0.64 million tokens each, all 24 were read.
-- Both JSONL files append. Use a fresh `--out-dir` per launch. For grouped questions use one launch per job. The 2.8.11 one-shot receipt identifies answer names without digests. Prefetch requires a successful last attempt and exactly one matching success on this route. Keep completed work and use a new job for any approved retry. See [check and retry](#check-and-retry).
+- Both JSONL files append. Use a fresh `--out-dir` per launch. For grouped questions use one launch per job. The 2.8.11 and 2.8.12 one-shot receipt format identifies answer names without digests. Prefetch requires a successful last attempt and exactly one matching success on this route. Keep completed work and use a new job for any approved retry. See [check and retry](#check-and-retry).
 
 ## Run doers
 
@@ -192,7 +192,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WOR
 - `model_swap` lists each time the CLI swapped the model after a safeguards stop: `from`, `to` and `why`. A row that has it is not `ok`, and its error names both models. One-shot rows carry it too.
 - `answer_form` says where the report's one JSON object is: `whole`, `fence`, `embedded` (inside prose) or `null`. It does not change `ok`.
 - With `--json-answer` each row also holds the parsed object as `answer`. `answer_recovered` is `true` when a fence or prose around it was left out, and `answer_note` gives the count of characters dropped. Zero or several objects give no `answer`.
-- A refused tool call fails the worker unless it recovers with a successful final call.
+- Check `refused` even on an `"ok": true` row. With no tool results available, the launcher may infer recovery from the turn count and flag `refusals_inferred`. That flag does not confirm the last call succeeded. Check the actual result before relying on it.
 - Check the diff, new files and tests yourself. `"ok": true` does not prove the work is right.
 
 These items lack a full receipt.

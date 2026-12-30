@@ -7,7 +7,7 @@ import sys
 
 
 HERE = Path(__file__).resolve().parent
-INSTALLED_PAIRS = {"2.8.11": "1.15.2", "2.8.10": "1.15.1", "2.8.9": "1.15.0", "2.8.7": "1.13.2"}
+INSTALLED_PAIRS = {"2.8.12": "1.15.3", "2.8.11": "1.15.2", "2.8.10": "1.15.1", "2.8.9": "1.15.0", "2.8.7": "1.13.2"}
 
 
 def neighbouring_prefetch():
