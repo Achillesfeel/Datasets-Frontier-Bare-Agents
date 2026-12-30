@@ -120,7 +120,7 @@ This cap fits up to three packets.
 - `--contract` requires one JSON object with `status`, `answer`, `evidence`, `proposed_edits`, `missing_context` and `uncertainties`.
 - Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
 - A cited file missing from the packet raises a warning, not a failure.
-- For `needs_context`, send a fresh agent a wider packet once: the original packet plus the missing material. Prefetch's `packet.py --for slice --missing-from NAME.answer.md`, with the same `--root` and `--brief`, builds it. Do not start a third pass.
+- When the latest matching `results.jsonl` receipt shows a successful run and an accepted `needs_context` contract, keep `NAME.answer.md` in its run folder. Build one wider packet with Prefetch's `packet.py --for slice --missing-from NAME.answer.md` and the same `--root` and `--brief`. Once it builds successfully, give the new packet to a fresh agent. Do not start a third pass.
 - Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
 - When the strict parse fails but the answer holds exactly one JSON object that passes the contract, the row stays failed with `"recoverable": true` in its contract result, and the object is saved as `<packet name>.recovered.json`. Check it before paying for a rerun.
 - `--accept-embedded-json` (with `--contract` only) accepts such an answer: the row is ok, marked `"recovered": true`, with a warning. Zero or two or more objects are never accepted.
