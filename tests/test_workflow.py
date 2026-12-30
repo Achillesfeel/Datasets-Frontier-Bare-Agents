@@ -285,6 +285,58 @@ def test_damaged_evidence_line_is_a_miss_not_a_crash(tmp_path):
     assert why == "its earlier reply is damaged or cannot be used"
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_only_completed_adoption_can_be_reused(tmp_path, monkeypatch, interrupted):
+    opts = {"rung2": {"model": "m", "effort": "low", "instruction": "focus"}}
+    earlier = tmp_path / "earlier" / "repair2" / "1"
+    current = tmp_path / "current" / "repair2" / "1"
+    workflow.put(earlier / "answers" / "probes.jsonl", '{"ok": true}\n')
+    workflow.put(earlier / "answers" / "results.jsonl", '{"packet": "rung2.md", "ok": true}\n')
+    workflow.put(earlier / "answers" / "rung2.answer.md", "synthetic reply")
+    workflow.put(current / "steps.md", "steps")
+    workflow.put(current / "packets" / "rung2.md", workflow.packet_text("focus", "{}", "BODY\n"))
+
+    run = workflow.Run.__new__(workflow.Run)
+    run.prior = SimpleNamespace(path=tmp_path / "earlier")
+    run.reused = []
+    event = dict(stage="repair2", batch=1, names=["rung2"], model="m")
+    original = dict(folder=earlier, original_usd=Decimal("0.03"), original_unknown=0)
+    if interrupted:
+        copytree = workflow.shutil.copytree
+
+        def copy_then_fail(source, destination):
+            copytree(source, destination)
+            raise OSError("synthetic interruption after answers were copied")
+
+        monkeypatch.setattr(workflow.shutil, "copytree", copy_then_fail)
+        with pytest.raises(OSError, match="synthetic interruption"):
+            run.adopt(event, original, current)
+        assert not run.reused and "reused" not in event
+    else:
+        run.adopt(event, original, current)
+        assert event["reused"] and len(run.reused) == 1
+
+    assert (current / "answers" / "rung2.answer.md").is_file()
+    prior = workflow.Prior.__new__(workflow.Prior)
+    prior.path, prior.changed, prior.originals = tmp_path / "current", None, {}
+    prior.settings = {"repair2": opts}
+    prior.job = SimpleNamespace(ladder=[(2, "repair2", "rung2")])
+    match_args = ("repair2", opts, "steps", "BODY\n", {}, None)
+    record, why = prior.match(*match_args)
+    if interrupted:
+        assert record is None
+        assert why == "its earlier adoption did not finish"
+    else:
+        assert why is None and record["folder"] == current
+        # An older finished copy has a receipt without an explicit adoption state.
+        receipt = current / "reused.json"
+        legacy = workflow.load(receipt)
+        legacy.pop("state", None)
+        workflow.dump(receipt, legacy)
+        record, why = prior.match(*match_args)
+        assert why is None and record["folder"] == current
+
+
 def batch(folder, job, wave, name, payload, body, answer):
     files = {
         "steps.md": workflow.prompt(job, workflow.role_of(wave)),
