@@ -818,7 +818,7 @@ def main() -> int:
     ap.add_argument("--effort", choices=EFFORTS, help="Worker reasoning effort (optional)")
     ap.add_argument("--tools", required=True, help='Built-in tools, comma-separated, e.g. "Bash,Read,Write,Edit,Glob,Grep"')
     ap.add_argument("--skills", choices=("on", "off"), default="off", help="on: load each folder's .claude/skills/")
-    ap.add_argument("--budget-usd", type=float, required=True, help="Spending cap per worker")
+    ap.add_argument("--budget-usd", type=float, required=True, help="Budget per worker, probe and possible discovery call. No total cap.")
     ap.add_argument("--jobs", type=int, required=True, help=f"Workers running at once (1-{MAX_JOBS})")
     ap.add_argument("--key-file", metavar="NAME",
                     help="A folder's key is the first line of <folder>/NAME; a folder without it is its own key")
@@ -830,7 +830,8 @@ def main() -> int:
     ap.add_argument("--pulse-seconds", type=float, default=120,
                     help="Print a progress line this often while workers run (default 120, at most 3600; 0 = off)")
     ap.add_argument("--skill", type=Path, action="append", default=[],
-                    help="Skill folder to copy into every working folder and keep (repeatable); turns skills on")
+                    help="Copy a skill into each fresh job folder (repeatable). Replaces same-name copies, edits project "
+                         "settings and starts discovery, which can cost extra outside the printed estimate.")
     ap.add_argument("--confirm-count", type=int, help=f"Required above {CONFIRM_ABOVE} folders: the exact count; checked whenever given")
     ap.add_argument("--out", type=Path, help="Append one JSON summary line per worker here")
     ap.add_argument("--json-answer", action="store_true",

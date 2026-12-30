@@ -53,6 +53,53 @@ def load(path):
     return module
 
 
+@pytest.mark.parametrize("bare,prefetch", [
+    ("datasets-frontier-bare-agents/2.8.11", "datasets-frontier-prefetch/1.15.2"),
+    ("datasets-frontier-bare-agents/2.8.10", "datasets-frontier-prefetch/1.15.1"),
+    ("datasets-frontier-bare-agents/2.8.9", "datasets-frontier-prefetch/1.15.0"),
+    ("datasets-frontier-bare-agents/2.8.7", "datasets-frontier-prefetch/1.13.2"),
+    ("bare-agents", "prefetch"),
+    ("Datasets-Frontier-Bare-Agents", "Datasets-Frontier-Prefetch"),
+])
+def test_prefetch_discovery_uses_paired_install_or_sibling(monkeypatch, bare, prefetch):
+    prepare = load(SOURCE)
+    root = Path("plugins")
+    prepare.HERE = root / bare / "skills/datasets-frontier-bare-agents/examples"
+    script = Path("skills/datasets-frontier-prefetch/scripts/job_packet.py")
+    expected = root / prefetch / script
+    unrelated = root / "datasets-frontier-prefetch/9.9.9" / script
+    monkeypatch.setattr(Path, "is_file", lambda path: path in {expected, unrelated})
+    assert prepare.neighbouring_prefetch() == expected
+    monkeypatch.setattr(Path, "is_file", lambda path: path == unrelated)
+    assert not prepare.neighbouring_prefetch().is_file()
+
+
+def test_combined_checkout_prefers_its_own_prefetch(monkeypatch):
+    prepare = load(SOURCE)
+    root = Path("checkout/plugins")
+    skill = Path("skills/datasets-frontier-bare-agents/examples")
+    script = Path("skills/datasets-frontier-prefetch/scripts/job_packet.py")
+    combined = root / "prefetch" / script
+    legacy = root / "Datasets-Frontier-Prefetch" / script
+    monkeypatch.setattr(Path, "is_file", lambda path: path in {legacy, combined})
+    prepare.HERE = root / "bare-agents" / skill
+    assert prepare.neighbouring_prefetch() == combined
+    prepare.HERE = root / "Datasets-Frontier-Bare-Agents" / skill
+    assert prepare.neighbouring_prefetch() == legacy
+
+
+def test_missing_explicit_prefetch_does_not_fall_back(monkeypatch, capsys):
+    prepare = load(SOURCE)
+    prepare.PREFETCH = SOURCE
+    monkeypatch.setattr(sys, "argv", ["prepare.py", "paging", "job", "--prefetch", "absent"])
+    monkeypatch.setattr(Path, "is_file", lambda path: path == SOURCE)
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: pytest.fail("must not create a job"))
+    with pytest.raises(SystemExit) as stop:
+        prepare.main()
+    assert stop.value.code == 2
+    assert "Give --prefetch the path" in capsys.readouterr().err
+
+
 def run(module, tmp_path, monkeypatch, hook, bom):
     body = (hook + "\n" + DETAILS).encode("utf-8")
     (tmp_path / "notice.txt").write_bytes((BOM if bom else b"") + body)

@@ -143,7 +143,7 @@ By default, the script checks the snapshot. It accepts words on the named line, 
 
 The optional bridge checks a window of up to three lines either side of the named line in a live [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) index. The chain does not search for Prefetch, so give both paths yourself.
 
-- Replace `BRIDGE` with the full path to Prefetch's `bridge.py`. In a clone that is `skills/datasets-frontier-prefetch/scripts/bridge.py`.
+- Replace `BRIDGE` with the full path to Prefetch's `bridge.py`. From the Bare Agents repository root, resolve `../Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch/scripts/bridge.py`.
 - First open a Prefetch lane on `JOB/source`, with `LANE` outside it: `python -I -B scripts/lane.py open "JOB/source" "LANE"` from the Prefetch skill folder. Go on only when `lane.py status "LANE"` shows `held` and `live` both true.
 - Replace `INDEX` with the full path to `LANE/index`, the folder that holds `LIVE.json`. The lane must hold the files at the same relative paths as `source_root`.
 - Do not edit `JOB/source` until the first tier ends. The bridge reads the file on disk now, not the chain's snapshot.

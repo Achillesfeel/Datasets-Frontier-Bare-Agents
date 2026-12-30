@@ -145,8 +145,8 @@ def test_result_sentences_match_a_score_py_recount():
     assert challenge["exact_counterexamples"] == challenge["rejected_bad"]
     text = read(README)
     rejected = review["rejected_bad"]
-    assert f"each rejected {rejected} of {each} faulty proposals" in text
-    assert f"Neither rejected any of the {each} correct proposals" in text
+    assert f"each rejected the faulty proposal in {rejected} of {each} assessments" in text
+    assert f"Both roles accepted the eight correct proposals in all {each} assessments per role" in text
     assert f"an exact counterexample in all {rejected} of its rejections" in text
 
 

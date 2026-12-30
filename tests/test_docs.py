@@ -38,6 +38,17 @@ def test_every_link_in_the_guides_leads_somewhere():
     assert [b for page in PAGES for b in broken(page)] == []
 
 
+def test_local_links_stay_with_the_plugin_or_copied_skill():
+    skill = ROOT / "skills/datasets-frontier-bare-agents"
+    for page in PAGES:
+        boundary = skill if page.is_relative_to(skill) else ROOT
+        text = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.S)
+        for link in LINK.findall(text):
+            target = next(part for part in link if part).split("#")[0]
+            if target and not re.match(r"https?:|mailto:|data:", target):
+                assert (page.parent / target).resolve().is_relative_to(boundary), (page, target)
+
+
 def test_a_broken_link_is_found(tmp_path, monkeypatch):
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
     page = tmp_path / "a.md"

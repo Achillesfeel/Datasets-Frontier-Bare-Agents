@@ -1,7 +1,7 @@
 # Check the citations in a synthesis
 
 1. Save the two examples below as `FINDERS.json` and `SYNTHESIS.json` in a work folder outside the skill folder.
-2. Open a terminal in the skill folder (`skills/datasets-frontier-bare-agents` in a clone).
+2. Open a terminal in the skill folder (`skills/datasets-frontier-bare-agents` in the checkout).
 3. Run this command. Replace `WORK` with the full path of your work folder. Keep the quotes, so a path with a space stays one argument. If `python` is not found, use `python3`.
 
 ```sh

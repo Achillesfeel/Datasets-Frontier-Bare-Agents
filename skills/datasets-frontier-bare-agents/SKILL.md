@@ -7,11 +7,17 @@ description: 'Scripts that launch separate model runs, paid from a budget. Use w
 
 Pick the agent, limit its tools and measure the result.
 
-Cost follows turns times context: every tool call re-reads the whole conversation. So scripts fetch, cheap no-tools agents read, and a strong model is spent only where judgement is needed.
+Keep inputs small. Later turns can carry earlier context, so gather evidence once and reserve extra calls for work that needs judgement.
+
+## Find the scripts
+
+In Claude Code, invoke the installed plugin with `/datasets-frontier-bare-agents:datasets-frontier-bare-agents`. The skill directory is `${CLAUDE_SKILL_DIR}`. Resolve script and guide paths from that directory, even when the current project is elsewhere.
+
+For a copied skill or an unexpanded placeholder, use the full path of the folder containing this `SKILL.md`, `scripts/` and `references/`. In a checkout that folder is `skills/datasets-frontier-bare-agents`. Use the copied skill's own name when invoking it directly. Keep job files in a separate folder.
 
 ## Match the shape to the job
 
-Judge the size of the job, then take the smallest shape that fits. Fetch its evidence first with Prefetch's `packet.py --for slice` or `--for job`, and name that packet in the job's `context` key, so no agent has to go looking.
+Choose the smallest route that fits. A reader can start from an existing reviewed file. For a checked patch, the workflow calls Prefetch’s `job_packet.py`. If the worker needs evidence beyond the listed files, use `packet.py --for slice` or `--for job` and put the result in the optional `context` field.
 
 | The job | Shape |
 |---|---|
@@ -22,7 +28,7 @@ Judge the size of the job, then take the smallest shape that fits. Fetch its evi
 | A costly mistake, or several good answers | `adversarial` or `contest` |
 | Many separate units, or reports that name no file | One-shots on packets, or [an orchestrator](#hand-over-a-whole-fan-out) that fetches and fires them |
 
-A pair is two calls. It repairs nothing by itself: it stops and says why, and you choose what comes next.
+A pair has up to two worker stages, each with a separate start-up probe. It can stop early and does no automatic repair. Check the plan for the full allowance.
 
 After each result, ask what a careful engineer would do now. Failed: find out why before anyone writes another patch. Passed first time: try to break it. Nothing breaks it: check the history and the docs the packet listed, then write it up. Stop when the user has what they asked for.
 
@@ -31,20 +37,20 @@ After each result, ask what a careful engineer would do now. Failed: find out wh
 - Skip agents for one or two known reads. Script mechanical answers.
 - State the request precisely before you pay for a stronger model. On the same 12 jobs, precise requests passed 83% and vague ones 43%.
 - Pick the model from [which model for which job](references/full-guide.md#which-model-for-which-job).
-- Use `run_oneshot.py` to judge a complete [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet without tools.
+- Use `run_oneshot.py` to read a complete packet without tools. Supply your own text or use a [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet.
 - Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools. To give the doer a skill, read [skilled agents](references/skilled-agents.md) first.
 - Use `run_chain.py` for [one-shots across models](references/chains.md).
 - Use `workflow.py` to propose a locally checked patch to known text files, by a pair or a longer recipe. See the [examples](examples/README.md).
 
-For a change that matters, take the [measured route](references/workflows.md#start-from-a-brief). `brief` and `check` each call a model and step 3 runs the paid job, so confirm that approval covers each of the three before you run it:
+For an uncertain or costly change, consider the [measured route](references/workflows.md#start-from-a-brief). The `brief` and `check` commands plan for free by default. Adding `--execute --cap-usd APPROVED_USD` to either starts a paid draft with its own probe. Budget each draft and the final run separately within the approved total.
 
 1. State the whole job. `workflow.py brief` drafts a list of what to state. The user must read and correct it, then save it as the job's `brief_file`. A precise request can skip the draft.
-2. `workflow.py check` drafts the check. Before the job runs it, read it and confirm it fails on the fault and passes on the wanted behaviour: a wrong check certifies a wrong patch, and the measured runs ran their checks unread. Use Opus as `check_model` when a wrong patch is costly. Sonnet costs about half as much a check and gave the 3 wrong below. Haiku could not write it.
+2. Use `workflow.py check` if you need a draft check. Read it before running it. In isolation, verify it catches the fault and accepts the intended behaviour. In the study scripts Sonnet cost about half as much per check as Opus. With precise requests and Haiku drafting the check, the ladder got 27 of 48 runs right and stopped 20 times.
 3. Recipe `gated` with a model `ladder` then runs behind that check. The measured runs set `stop_if_baseline_passes` and `share_check_output` to `true`. Both default to `false`. The second sends check log text to a model.
 
-On 24 fresh jobs with a model standing in for the user, these commands gave 23 of 24 correct and none wrong with Opus drafting the check, and 19 of 24 with 3 wrong with Sonnet. Opus alone on the vague request gave 22 of 48. With a precise request and no check, a Sonnet one-shot fixed 36 of 36 jobs that needed a fix; the route's gain was leaving sound code alone.
+On 24 jobs with a simulated user, the shipped commands gave 23 correct and none wrong with Opus drafting the check, and 19 correct and 3 wrong with Sonnet. In the separate study scripts, Opus alone got 22 of 48 vague requests right. With precise requests, Sonnet alone fixed all 36 runs needing a repair (18 jobs run twice). The ladder helped on the six runs where nothing should change.
 
-Correct patches followed the user's own words. Drafts nobody read gave 14 of 48 correct and 30 wrong patches, so `workflow.py` refuses an untouched draft. It cannot detect a half-read one. One typed line gave 25 and a paragraph 32.
+Unread drafts gave 14 of 48 correct and 30 wrong patches. One typed line gave 25 correct and a paragraph 32. By default `workflow.py` rejects a brief with unresolved question marks at line ends. It cannot tell whether anyone read it.
 
 ## Pick a [workflow recipe](references/workflows.md)
 
@@ -58,32 +64,32 @@ Correct patches followed the user's own words. Drafts nobody read gave 14 of 48 
 
 ## Plan, then launch
 
-Run examples from this skill folder. Replace `WORK` with the full path to a job folder outside it. Use `python3` if `python` is not found.
+Use the full script paths below after Claude Code expands the skill directory. For a copied skill or manual shell command, substitute the actual [skill folder](#find-the-scripts) first. Replace `WORK` with the full path to your job folder. Use `python3` if `python` is not found.
 
 Set up the files first:
 
 - `steps.md` is the prompt you write for the agent.
-- `packet.md` stands for the packet Prefetch wrote. Use that file's real path.
+- `packet.md` is the reviewed input for a one-shot. Use its real path. This route works without installing Prefetch.
 - `JOB.json` is the workflow job file you write. Read [workflows](references/workflows.md) for its keys and for the `brief` and `check` commands.
 
 Plan for free:
 
 ```sh
-python -I -B "scripts/run_oneshot.py" --prompt-file "WORK/steps.md" --packet "WORK/packet.md" --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
-python -I -B "scripts/workflow.py" plan "WORK/JOB.json"
+python -I -B "${CLAUDE_SKILL_DIR}/scripts/run_oneshot.py" --prompt-file "WORK/steps.md" --packet "WORK/packet.md" --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
+python -I -B "${CLAUDE_SKILL_DIR}/scripts/workflow.py" plan "WORK/JOB.json"
 ```
 
 The next command spends money. Replace `APPROVED_USD` with the total the user approved. Never choose it yourself.
 
 ```sh
-python -I -B "scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPROVED_USD
+python -I -B "${CLAUDE_SKILL_DIR}/scripts/workflow.py" run "WORK/JOB.json" --execute --cap-usd APPROVED_USD
 ```
 
 - Only `run_oneshot.py` takes `--plan`. Remove it to launch. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan, so its first run is paid.
 - Each launcher takes different flags. Get them from [commands](references/commands.md) before you launch.
-- Put the path of the packet you fetched in a workflow job's `context` key, and check the packet for private data first: every stage sends it to a model.
+- A workflow can include an extra `context` file. Inspect it before sharing because multiple stages may send it to a model.
 - Put the full path to Prefetch's `job_packet.py` in a workflow job's `prefetch` key. `workflow.py` does not search for it. Only `examples/prepare.py` does.
-- Before you launch doers or chains, show the user the model, count, tools and total cost. For a chain, the total is its `--cap-usd`. Doers have no total cap flag: multiply `--budget-usd` by the number of doers, then add one more `--budget-usd` for the probe, which can spend up to a full run's budget.
+- Show the model, count, tools and spending allowance. Check the chain's `dry` estimate against its approved cap. Tool workers have no total cap flag. Reserve one `--budget-usd` per worker and one for the probe. With `--skill`, also reserve one per folder for possible [discovery calls](references/skilled-agents.md#get-approval) outside the printed estimate. Use fresh, isolated folders because skill copies and project settings can be replaced.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.
 - Ask only for missing facts that block the work.
 - Allow a nominal 5 US cents per one-shot batch for its probe, not per agent. Doers probe separately.

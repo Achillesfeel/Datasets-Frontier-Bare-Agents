@@ -7,17 +7,24 @@ import sys
 
 
 HERE = Path(__file__).resolve().parent
+INSTALLED_PAIRS = {"2.8.11": "1.15.2", "2.8.10": "1.15.1", "2.8.9": "1.15.0", "2.8.7": "1.13.2"}
+
+
 def neighbouring_prefetch():
     """Resolve a sibling checkout or the exact matching installed pair."""
     script = Path("skills/datasets-frontier-prefetch/scripts/job_packet.py")
     if len(HERE.parents) < 4:
         return HERE / script  # Too shallow for a sibling; main() asks for --prefetch.
     parent = HERE.parents[3]
-    if parent.name == "datasets-frontier-bare-agents" and HERE.parents[2].name == "2.8.7":
-        match = parent.parent / "datasets-frontier-prefetch" / "1.13.2" / script
+    paired_version = INSTALLED_PAIRS.get(HERE.parents[2].name)
+    if parent.name == "datasets-frontier-bare-agents" and paired_version:
+        match = parent.parent / "datasets-frontier-prefetch" / paired_version / script
         if match.is_file():
             return match
-    for name in ("Datasets-Frontier-Prefetch", "datasets-frontier-prefetch", "prefetch"):
+    names = ("Datasets-Frontier-Prefetch", "datasets-frontier-prefetch", "prefetch")
+    if parent.name == "plugins" and HERE.parents[2].name == "bare-agents":
+        names = ("prefetch", "Datasets-Frontier-Prefetch", "datasets-frontier-prefetch")
+    for name in names:
         path = parent / name / script
         if path.is_file():
             return path

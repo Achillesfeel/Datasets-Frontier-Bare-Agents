@@ -1,6 +1,6 @@
 # Commands
 
-- Run Bare Agents commands from its skill folder. In a clone that is `skills/datasets-frontier-bare-agents`. An installed copy has the same layout.
+- Run Bare Agents commands from its skill folder. In the checkout, use `skills/datasets-frontier-bare-agents`. In an installation, use `skills/datasets-frontier-bare-agents` inside the plugin.
 - Use `python` on Windows. Use `python3` on Linux or macOS if `python` is unavailable.
 - Replace `WORK` with the full path to a fresh job folder outside the project and skill folders.
 - Replace `PROJECT` with the full project path. Quote paths that contain spaces.
@@ -19,7 +19,7 @@
 | `workflow.py run` with `--execute` and `--cap-usd` | Yes | Check the scope and total ceiling |
 | `run_chain.py run` | Yes | Check the data, models, agent count and ceiling. See [chains](chains.md) |
 
-- `run_tool_worker.py` has no `--plan` or `--cap-usd`. It prints a plan line, then starts.
+- `run_tool_worker.py` has no `--plan` or `--cap-usd`. A valid launch starts immediately. For `--skill`, [budget for discovery](#add-skills) beyond the printed worker and probe estimate.
 - Budgets are CLI limits, not a final bill. Check reported usage separately.
 
 ## Start with one free plan
@@ -77,7 +77,7 @@ A limit far above these only lengthens the wait when an agent hangs: 42 recorded
 
 ## Choose a budget
 
-Set `--budget-usd` from the packet's size. A one-shot that meets its budget is paid for and saves nothing: that was 117 of 170 failures in 39,082 recorded one-shots, and it cost 80 dollars. One project lost 47 of 50 packets of about 1 MB to a budget near 0.25 dollars.
+Set `--budget-usd` from the packet's size. A one-shot can incur charges and hit its limit before producing a complete answer. Check the receipt and any partial output before retrying. Budget stops accounted for 117 of 170 failures in 39,082 recorded one-shots and cost US$80. One project lost 47 of 50 packets of about 1 MB to a budget near US$0.25.
 
 Each figure covers 99 of 100 good answers, rounded up. Prices are from December 2026, mostly at medium effort. Allow more for long answers or high effort.
 
@@ -130,7 +130,7 @@ This cap fits up to three packets.
 
 - The probe must load at most 3,000 tokens. Its usage goes to `probes.jsonl`.
 - `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error.
-- After a usage limit, each packet that never started gets a row with `"ok": false` and the error `not started: usage limit`. Rerun the packets whose rows have `"ok": false`.
+- After a usage limit, each packet that never started gets a row with `"ok": false` and the error `not started: usage limit`. Check other failed rows for recoverable answers. Retry only unfinished work within the remaining approval.
 - The answer for `batch-0001.md` goes to `batch-0001.answer.md`. Duplicate names gain a folder name or number.
 - A failed row can still have a partial answer file. Check `"ok": true` first. When a finished answer cannot be moved into place, the row names the `.part` file that holds it. If the error starts with `cannot write the answer`, rename that file to use it, and check a `--contract` answer yourself first. After any other error the text may be cut off.
 - A timeout leaves the cost unknown.
@@ -141,15 +141,17 @@ This cap fits up to three packets.
 
 ## Run doers
 
-Doers have the tools you name and work in one folder each. Start with one folder and the fewest tools.
+Give each doer a fresh, isolated folder with only the job’s inputs. Start with one folder and the fewest tools. Check for existing files and settings before using [`--skill`](#add-skills).
 
-Make each folder a git worktree of one clone made for the wave, so its changes show as a diff and every doer shares one copy of the history: `git -C CLONE worktree add --detach FOLDER COMMIT`, with FOLDER a full path (a relative one is taken from CLONE, not from where you stand). A full clone per agent once filled a disk: 390 copies of the same few histories, 20 GB. Once the wave is checked, keep each folder's changes outside the folder: commit them on a named branch (`git -C FOLDER switch -c wave/NAME`, with a different NAME for each folder, then add and commit the changed files; a commit left on the detached HEAD is lost), and copy its `result.json` and `stderr.txt` to a folder of its own under WORK. Only then remove each with `git -C CLONE worktree remove --force FOLDER`, then `git -C CLONE worktree prune`. `--force` also drops the folder's own `.claude/` and any uncommitted change. The branches live only in CLONE: fetch or push them to the repository you keep before you delete CLONE.
+For jobs that need Git history, separate worktrees of one isolated clone can share that history. In one run, 390 full copies used 20 GB. To create a new worktree within scope, use `git -C "CLONE" worktree add --detach "FOLDER" COMMIT` with a fresh absolute path and a verified revision.
+
+Record the base, diffs, untracked work and receipts. Keep them recoverable before any cleanup. Get specific permission for publishing or removing anything. A commit on a detached HEAD can become difficult to find after the worktree goes.
+
+The next command starts Claude immediately. For this example, allow US$1.20 for one worker and one probe at US$0.60 each. Use it only within approval.
 
 ```sh
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/one" --model sonnet --effort medium --tools Read,Edit,Write --budget-usd 0.60 --max-turns 40 --timeout 2700 --jobs 1 --out "WORK/live.jsonl"
 ```
-
-This command starts Claude. Its printed ceiling is US$1.20, one worker plus one probe at the worker limit.
 
 - `--prompt-file`, `--dirs`, `--model`, `--tools`, `--budget-usd` and `--jobs` are required.
 - `{DIR}` and `{NAME}` in the task become the folder's path and name.
@@ -157,29 +159,27 @@ This command starts Claude. Its printed ceiling is US$1.20, one worker plus one 
 - With more than 10 folders, add `--confirm-count N`. N is the full folder count: 14 for 14 folders.
 - `--effort` is optional. `--max-turns` defaults to 100 and `--timeout` to 2,700 seconds. The probe gets the same limit, at most 300 seconds.
 - `--pulse-seconds` defaults to 120, accepts up to 3,600 and turns off at 0.
-- `--out` appends one row per worker. Create its parent folder first, because the launcher opens the file after the paid probe.
+- `--out` appends one row per worker. Create its parent folder first. The launcher opens it before copying skills, discovery or the paid probe.
 - `--pass-env NAME` passes one more variable. The session's own variables never pass.
 
 ### Keep the guards
 
-- Permission checks stay on. Workers get only the tools you name.
+- Permission checks stay on. The launcher allows the tools you name without another prompt and adds `Skill` when skills are on.
 - The `permissions.deny` rules in your user settings apply to every tool worker, along with your `PreToolUse` hooks. Allow and ask rules are not carried.
 - An `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in your environment is passed to workers, which use it ahead of a subscription sign-in and can read it from their shell. The launcher warns you.
 - The launcher passes your `PreToolUse` hooks to every worker and prints the group count. Stop if it reports none when you expect some.
 - A copied folder is not a sandbox. Tools such as Bash can reach outside it.
 - A doer that starts another launcher spends outside its own cap. Approve and cap that launch separately. See [skilled agents](skilled-agents.md).
 - A timeout, normal interruption or launcher exit stops each worker's process tree, the probe included. After a forced kill on Linux or macOS, check for leftover processes.
-- If you have a guard hook written for your own chat, such as one that makes a chat read a memory file before any other tool, make it let workers through when `BARE_AGENTS_WORKER=1` is set. Every worker's environment holds that variable. Without this, the guard refuses each worker's first call and the worker either reads the file or stops.
+- Workers set `BARE_AGENTS_WORKER=1`. Keep existing guards in place. If a guard requires a first step, include that authorised step in the task. Report a refusal you cannot resolve within scope.
 
 ### Add skills
 
 - `--skills on` loads each folder's `.claude/skills/`. The default is `off`.
-- `--skill FOLDER` copies one skill into every working folder and turns skills on. Repeat it for more.
-- With `--skill`, the launcher first asks Claude Code for each folder's skill list. This is discovery. It runs up to four reads at a time, and never more than `--jobs`. Stderr says how many reads ran.
-- Folders with the same parent and identical `.claude` content share one read. A folder with its own `.git`, a link in `.claude`, or settings other than `skillOverrides` always gets its own read.
-- Each read stops Claude Code's whole process tree at start-up. The launcher checks every list before it changes any folder's settings.
-- It then switches off every other listed skill in that working folder's `.claude/settings.json`. Your user settings stay unchanged.
-- Discovery runs before the probe, has a 120-second limit and sits outside the printed ceiling.
+- With `--skill FOLDER`, use fresh worker folders. The launcher replaces any same-name `.claude/skills/<name>` before copying the skill. Repeat the flag to include more skills.
+- It can clear an existing off switch in the job’s `.claude/settings.json` before discovery. After every list passes, it disables other listed skills there. Changes can persist after a failure.
+- Discovery starts Claude Code to read each skill list before the probe. It allows 120 seconds per read, at most four at once and no more than `--jobs`. Eligible siblings with identical `.claude` contents can share a read. Folders with their own `.git` get separate reads.
+- A model call may already be under way when the launcher stops discovery. The printed estimate and usage receipts exclude those calls. For N folders, reserve N worker budgets plus one probe budget, then another N budgets for `--skill` discovery. Each budget uses `--budget-usd`. The launcher enforces no total cap.
 - Working folders cannot sit inside each other when skills are on, or overlap a skill source.
 - A skilled launch excludes the memory files and `.claude/rules` folders it finds above the job. This does not remove instructions in the job itself.
 
@@ -204,7 +204,7 @@ These items lack a full receipt.
 
 ## Control a wide wave
 
-Read [wide waves](wide-waves.md) first. Prove one folder before you widen.
+Read [wide waves](wide-waves.md) first. Prove one folder before you widen. This example starts three workers and one probe. Allow US$2.40 before running it within approval.
 
 ```sh
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/a" "WORK/b" "WORK/c" --model sonnet --tools Read,Edit,Write --budget-usd 0.60 --jobs 2 --key-file KEY.txt --per-key 1 --control "WORK/wave.json" --out "WORK/wave.jsonl"
@@ -240,7 +240,7 @@ python -I -B scripts/synthesis_check.py "WORK/FINDERS.json" "WORK/SYNTHESIS.json
 
 Group short, independent questions about one project. Keep different permissions, unrelated clients and conflicting tasks apart. Use one question per reader when you need independent judgement.
 
-Run these two free commands from the [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) skill folder, `skills/datasets-frontier-prefetch` in its clone. Check every packet row before you continue.
+Run these two free commands from the [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) skill folder, `../Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch` relative to the Bare Agents repository root. Resolve that path before changing folders. Check every packet row before continuing.
 
 ```sh
 python -I -B scripts/meaning_packet.py --root "PROJECT/src" --reports-dir "WORK/reports" --out-dir "WORK/packets" --keywords-only --code-first --max-bytes 8000 --wide-bytes 24000
@@ -279,7 +279,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 |---|---|---|
 | 0 | Every agent finished its launcher checks | Judge the work |
 | 2 | Bad option or input, cap exceeded, or unconfirmed one-shot count | Fix the named input |
-| 4 | Unreadable doer prompt, or `--per-key` without `--key-file` | Fix the input |
+| 4 | Unreadable doer prompt, output file failed to open, or `--per-key` without `--key-file` | Fix the input |
 | 5 | No `claude` on PATH, another one-shot run using the answers folder, or a doer folder, count or skill discovery problem | Read the message, then fix it |
 | 10 | An agent failed, or a plan found an oversize packet | Rerun only failed work, or split the packet |
 | 11 | A usage, rate or model limit, read from stderr or the CLI's error events and never from an answer, stopped new starts | Wait or choose an approved model, then run unfinished work |
@@ -288,7 +288,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 
 - No launcher here has `--resume`. List unfinished packets or folders yourself. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
 - Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
-- Every rerun starts another paid probe and needs room in the approved budget.
+- Allow for another probe and any `--skill` discovery before each authorised retry.
 - `calibrate.py` exits 0, or 2 for a bad option.
 - `bridge_batch.py` exits 0 after processing the list, even if individual rows say `REFUSED`. Check every row. Exit 2 means invalid arguments or a bad request file. Exit 3 means the index is offline.
 - `run_chain.py` has separate exit codes. See [chains](chains.md).
