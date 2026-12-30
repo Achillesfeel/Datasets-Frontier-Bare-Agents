@@ -6,6 +6,11 @@
 - Report the potential discovery charge and the effect of selecting a skill on an existing worker folder. Keep earlier output files for retry decisions.
 - Preserve the completed-copy check from #23 and the single wider packet guidance from #22. A pending adoption cannot be reused. The [development history](docs/HISTORY.md) records the earlier trials and their limits.
 
+## 2.8.10
+
+- A copied batch stays pending until adoption finishes. A later run refuses to reuse it if adoption was interrupted.
+- The guides explain how to check the latest matching receipt before handing one wider packet to a fresh reader.
+
 ## 2.8.9
 
 - A workflow check that can't be resumed frees its build name, so the next run can use it.

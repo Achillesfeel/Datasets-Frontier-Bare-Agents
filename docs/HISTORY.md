@@ -66,6 +66,8 @@ In a separate comparison (`graded.paired_jobs`), precise wording passed 595 of 7
 
 ## 2.8.11 · Bringing two lines of work together
 
+[Standalone 2.8.10](https://github.com/Achillesfeel/Datasets-Frontier-Bare-Agents/commit/efafcfe234906eefcb43c6d880a84b6f8a155baa) recorded the recovered interrupted-copy fix, receipt rule and isolated memory test in release #24. Version 2.8.11 keeps that work alongside the paired changes.
+
 The [combined repository](https://github.com/Achillesfeel/Datasets-Frontier-Agent-Workflows/blob/84c41325d40e154b2d7dc6414cae38fa00d1628d/docs/architecture.md#source-history) imported standalone 2.8.9 at `27a8b39`. Its 2.8.10 revision `84c4132` paired the example builder with Prefetch 1.15.1, clarified how Claude Code finds an installed or copied skill, and documented discovery calls that can cost extra before a worker starts.
 
 Two changes landed separately in this repository after that common base. **2.8.11 keeps both** and pairs the example builder with Prefetch 1.15.2.
