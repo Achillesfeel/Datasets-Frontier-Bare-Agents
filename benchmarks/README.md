@@ -1,5 +1,7 @@
 # Did a second opinion help?
 
+[Development history](../docs/HISTORY.md) · [Study guide](https://github.com/Achillesfeel/Datasets-Frontier-Agent-Workflows/blob/84c41325d40e154b2d7dc6414cae38fa00d1628d/benchmarks/README.md) · [Download the shared data](https://github.com/Achillesfeel/Datasets-Frontier-Agent-Workflows/blob/84c41325d40e154b2d7dc6414cae38fa00d1628d/benchmarks/results.json)
+
 Yes. This benchmark tests whether a reviewer catches a faulty proposal that passes a quick check. It has eight small synthetic tasks, each with a reference, one correct proposal and one faulty one. Three Claude models judged each proposal three times in each role, which makes 288 reviews.
 
 | Role | Correct accepted | Faulty rejected | Faulty accepted | Invalid replies |
@@ -7,14 +9,19 @@ Yes. This benchmark tests whether a reviewer catches a faulty proposal that pass
 | Independent review | 72 of 72 | 68 of 72 | 0 | 4 |
 | Adversarial challenge | 72 of 72 | 68 of 72 | 1 | 3 |
 
-`review` and `challenge` each rejected 68 of 72 faulty proposals. Neither rejected any of the 72 correct proposals. The challenger, which must also supply a failing input, gave an exact counterexample in all 68 of its rejections. Keep strong local tests in the workflow as well.
+`review` and `challenge` each rejected the faulty proposal in 68 of 72 assessments. Both roles accepted the eight correct proposals in all 72 assessments per role. The challenger, which must also supply a failing input, gave an exact counterexample in all 68 of its rejections. Keep strong local tests in the workflow as well.
 
 ## Check it yourself
 
-Change into `benchmarks/` first. Both commands run offline with Python 3.10 or later.
+From the Bare Agents repository root, run both commands offline with Python 3.10 or later.
 
-- `python -I -B score.py` recounts the totals from the [recorded outcomes](review-counts.json). Expect two rows, `review` and `challenge`.
-- `python -I -B verify.py` runs all 24 small programs. Expect `8 pairs checked`. Each task's three programs must agree on the smoke input, the simple case reviewers saw. On the witness, a hidden input, only the faulty one may differ.
+```sh
+python -I -B benchmarks/score.py
+python -I -B benchmarks/verify.py
+```
+
+- `score.py` recounts the totals from the [recorded outcomes](review-counts.json). Expect two rows, `review` and `challenge`.
+- `verify.py` runs all 24 small programs. Expect `8 pairs checked`. Each task's three programs must agree on the smoke input, the simple case reviewers saw. On the witness, a hidden input, only the faulty one may differ.
 
 Neither command calls a model.
 

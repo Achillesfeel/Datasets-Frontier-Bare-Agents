@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.11
+
+- Document how Claude Code locates this skill, what a supplied file can do on its own and how to hand a checked job to Prefetch 1.15.2. Keep the 2.8.10, 2.8.9 and 2.8.7 pairings available.
+- Report the potential discovery charge and the effect of selecting a skill on an existing worker folder. Keep earlier output files for retry decisions.
+- Preserve the completed-copy check from #23 and the single wider packet guidance from #22. A pending adoption cannot be reused. The [development history](docs/HISTORY.md) records the earlier trials and their limits.
+
 ## 2.8.10
 
 - A copied batch stays pending until adoption finishes. A later run refuses to reuse it if adoption was interrupted.

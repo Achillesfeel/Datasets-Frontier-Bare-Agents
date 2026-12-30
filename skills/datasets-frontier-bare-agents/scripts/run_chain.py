@@ -12,16 +12,17 @@ Every agent is started through run_oneshot.py in this folder: no tools, no skill
 Effort is low unless the config says otherwise.
 
 Usage:
-  python run_chain.py dry   CONFIG                  list the slices, the agents and the most it can cost; start nothing
+  python run_chain.py dry   CONFIG [w1|w2|w3|w4]    plan from the named stage without starting agents
   python run_chain.py run   CONFIG [w1|w2|w3|w4]    every stage from the one named on (default w1)
   python run_chain.py apply CONFIG --target FOLDER  put the deciders' edits into FOLDER
 
-Examples:
-  python run_chain.py run chain.json --cap-usd 6
-  python run_chain.py run chain.json w3 --live-index .prefetch/live --bridge Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch/scripts/bridge.py
-Where Python is installed as python3:
-  python3 run_chain.py run chain.json --cap-usd 6
-  python3 run_chain.py run chain.json w3 --live-index .prefetch/live --bridge Datasets-Frontier-Prefetch/skills/datasets-frontier-prefetch/scripts/bridge.py
+Examples from the scripts folder (use python3 if needed):
+  python run_chain.py dry chain.json
+  python run_chain.py dry chain.json w3
+Only run within the approved budget. Replace APPROVED_USD with the approved amount.
+For live confirmation, give the full paths to the lane's index and Prefetch's bridge.py.
+  python run_chain.py run chain.json w1 --live-index "LANE/index" --bridge "PREFETCH_SKILL/scripts/bridge.py" --cap-usd APPROVED_USD
+Only w1 checks picks. A run starting at w2 or later uses the saved results.
 
 The config is one JSON file. Paths in it are relative to the config file's folder.
   {"source_root": "plugins",
@@ -45,7 +46,7 @@ The built-in launcher includes a mandatory load probe. Only custom launchers can
 Over --cap-usd (default 5)
 nothing starts, unless --over-cap-ok is given. Only the stages that will run are counted.
 
-The pick check: by default the script looks for the pick's words on its line (or within three lines of it).
+By default, w1 checks the quoted line and three lines either side, then accepts a unique match elsewhere in the file.
 With --live-index and --bridge, each pick goes to `bridge.py INDEX confirm PATH LINE "words"` instead; the live
 directory must hold the source root's files at the same relative paths. The bridge's `call` is imported once and
 every pick asked in this process; a bridge that cannot be imported safely runs as one process a pick.
@@ -1179,11 +1180,11 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter, usage=argparse.SUPPRESS)
     ap.add_argument("command", choices=["dry", "run", "apply"])
     ap.add_argument("config", help="the chain's JSON config")
-    ap.add_argument("stage", nargs="?", default="w1", choices=STAGES, help="with run: the stage to start from (default w1)")
+    ap.add_argument("stage", nargs="?", default="w1", choices=STAGES, help="with dry or run: the stage to start from (default w1)")
     ap.add_argument("--cap-usd", type=float, default=5.0, help="the most the planned agents may cost, in dollars (default 5)")
     ap.add_argument("--over-cap-ok", action="store_true", help="start even when the plan is over the cap")
     ap.add_argument("--live-index", help="with --bridge: the live index folder that bridge.py confirms picks in")
-    ap.add_argument("--bridge", help="with --live-index: the path to prefetch's bridge.py")
+    ap.add_argument("--bridge", help="with --live-index: path to Prefetch's bridge.py for w1 confirmation")
     ap.add_argument("--target", help="with apply: the folder to write the edits into (default: the config's target)")
     ap.add_argument("--launcher-overhead-usd", type=float,
                     help="Custom launcher only: per-stage overhead in USD, e.g. 0 for a free stub")

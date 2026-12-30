@@ -1785,7 +1785,7 @@ class Run:
         if verdict == "fix":
             lines += [
                 "Review [the proposed patch](selected.patch) and [the fresh check log](builds/final/check.log).",
-                "The runner left the originals alone. Apply the patch without asking only when the user asked for the change to be made, the check passes and it can be undone. Always ask when it touches client or private data. Get separate approval before sending or publishing.",
+                "The runner left the originals alone. Apply the patch without asking only when the user asked for the change to be made, the check passes and it can be undone. Always ask when it deletes a file or touches client or private data. Get separate approval before sending or publishing.",
                 "",
             ]
         if verdict == "draft":

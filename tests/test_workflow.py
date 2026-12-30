@@ -739,6 +739,19 @@ def test_timed_out_candidate_does_not_stop_the_others(tmp_path, monkeypatch):
         new_run().evaluate(replies)
 
 
+def test_patch_summary_keeps_deletion_and_publication_approvals(monkeypatch):
+    files = {}
+    monkeypatch.setattr(workflow, "dump", files.__setitem__)
+    monkeypatch.setattr(workflow, "put", files.__setitem__)
+    job = SimpleNamespace(output=Path("out"), recipe="quick", unconfirmed=0, ladder=[], waves={})
+    run = workflow.Run(job, Decimal("1"))
+    run.patches["w1"] = "proposed change"
+    assert run.finish(0, "passed", "w1") == 0
+    summary = files[job.output / "SUMMARY.md"]
+    assert "Always ask when it deletes a file or touches client or private data." in summary
+    assert "separate approval before sending or publishing" in summary
+
+
 def test_empty_patch_reports_unchanged(tmp_path, capsys):
     cases = (
         ("empty", "", "unchanged", None),

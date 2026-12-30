@@ -1289,6 +1289,8 @@ def test_help_has_two_examples():
                        encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}, timeout=60)
     assert r.returncode == 0
     assert len(re.findall(r"(?m)^\s+python run_chain\.py ", r.stdout)) >= 2
+    examples = [line for line in r.stdout.splitlines() if "run_chain.py run " in line and "--bridge" in line]
+    assert examples and all(" w1 " in line and "--live-index" in line for line in examples)
 
 
 def test_over_the_cap_starts_nothing_and_exits_3(job_chain):

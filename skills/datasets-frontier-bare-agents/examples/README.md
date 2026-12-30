@@ -1,14 +1,19 @@
 # Two small jobs to try
 
-Start in the directory that holds both clones, `Datasets-Frontier-Prefetch/`
-and `Datasets-Frontier-Bare-Agents/`. The [main README](../../../README.md#try-the-free-plan)
-has the clone commands. [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch)
-has its own guide.
+Run the examples from the root of the [Bare Agents checkout](https://github.com/Achillesfeel/Datasets-Frontier-Bare-Agents#try-the-free-plan).
+Place a trusted [Prefetch checkout](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) beside it or pass `--prefetch` explicitly.
+Use a new job directory outside both checkouts.
 Use Python 3.10 or newer. If the `python` command is not found, type
 `python3` in its place in every command on this page. Both examples use
 fictional inputs and the Python standard library.
 
 ## Prepare and plan for free
+
+For an installed plugin or a copied skill, start in [the skill folder](../SKILL.md#find-the-scripts).
+Drop the `skills/datasets-frontier-bare-agents/` prefix from
+the script paths below and use a fresh, absolute job path outside the installation
+in both commands. If needed, pass `--prefetch "FULL_PATH_TO/job_packet.py"` to
+`prepare.py`. Use the file in a trusted Prefetch skill's `scripts` folder.
 
 ### Choose a public notice
 
@@ -20,8 +25,8 @@ the original brief and checks the opening question. Reviewers still need
 to judge the wording and spot any new promises.
 
 ```sh
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py notice notice-job
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan notice-job/JOB.json
+python -I -B skills/datasets-frontier-bare-agents/examples/prepare.py notice ../notice-job
+python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py plan ../notice-job/JOB.json
 ```
 
 ### Repair a two-file regression
@@ -32,8 +37,8 @@ evaluates just the permitted integer arithmetic against expected row ranges
 for five page sizes. It never imports the candidate code.
 
 ```sh
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py paging paging-job
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan paging-job/JOB.json
+python -I -B skills/datasets-frontier-bare-agents/examples/prepare.py paging ../paging-job
+python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py plan ../paging-job/JOB.json
 ```
 
 Each preparation creates a fresh directory with `JOB.json`, `src/` and
@@ -45,12 +50,12 @@ local paths.
 `prepare.py` looks for Prefetch's `job_packet.py` in this order.
 
 1. An explicit `--prefetch PATH/TO/job_packet.py` overrides discovery. If that file is missing, preparation stops.
-2. Without an explicit path, it looks for an installed Prefetch. The only version pair is Bare Agents `2.8.7` with Prefetch `1.13.2`.
-   A copy installed at `datasets-frontier-bare-agents/2.8.7` looks for
-   `datasets-frontier-prefetch/1.13.2` under the same parent folder.
-   A copy installed at any other version skips this step.
-3. If step 2 finds nothing, it looks for a clone beside the Bare Agents clone, named `Datasets-Frontier-Prefetch`,
-   `datasets-frontier-prefetch` or `prefetch`.
+2. An installed `datasets-frontier-bare-agents/2.8.11` looks for
+   `datasets-frontier-prefetch/1.15.2` under the same marketplace folder.
+   The current helper also recognises the layout names for 2.8.10 with 1.15.1, 2.8.9 with 1.15.0 and 2.8.7 with 1.13.2. Older standalone helpers may need an explicit `--prefetch` path.
+3. In a combined checkout, `plugins/bare-agents` prefers `plugins/prefetch`.
+   Other layouts keep the original sibling search order of `Datasets-Frontier-Prefetch`,
+   `datasets-frontier-prefetch`, then `prefetch`.
 
 If none holds the script, the command exits 2 and asks for `--prefetch`.
 Use the explicit path for any other layout or version pair.
@@ -70,16 +75,16 @@ arithmetic and a separate reference calculation. It uses the trusted
 `check.py` beside it. The proposed Python files are never imported.
 
 ```sh
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py paging challenge-job --adversarial
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan challenge-job/JOB.json
+python -I -B skills/datasets-frontier-bare-agents/examples/prepare.py paging ../challenge-job --adversarial
+python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py plan ../challenge-job/JOB.json
 ```
 
 For two competing repairs, keep `--adversarial`, add `--contest` and
 choose a fresh directory. Each reviewed finalist faces its own challenge.
 
 ```sh
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/examples/prepare.py paging contest-job --adversarial --contest
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py plan contest-job/JOB.json
+python -I -B skills/datasets-frontier-bare-agents/examples/prepare.py paging ../contest-job --adversarial --contest
+python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py plan ../contest-job/JOB.json
 ```
 
 The workflow supplies the complete challenge as JSON on standard input.
@@ -140,13 +145,13 @@ cap makes the run exit 3 before any paid call. A run can use paid Claude
 access and runs the local checker.
 
 ```sh
-python -I -B Datasets-Frontier-Bare-Agents/skills/datasets-frontier-bare-agents/scripts/workflow.py run notice-job/JOB.json --execute --cap-usd APPROVED_USD
+python -I -B skills/datasets-frontier-bare-agents/scripts/workflow.py run ../notice-job/JOB.json --execute --cap-usd APPROVED_USD
 ```
 
-For the repair, use `paging-job/JOB.json` and its own approved limit.
+For the repair, use `../paging-job/JOB.json` and its own approved limit.
 
 Results go to `result/` inside the job directory, such as
-`notice-job/result/`. Read
+`../notice-job/result/`. Read
 `result/SUMMARY.md` and the check logs under `result/builds/`. A selected
 change produces `result/selected.patch`. The originals stay in `src/`, and
 the workflow has no apply command. A job runs once, because `result/` must
@@ -155,7 +160,6 @@ To keep the finished stages of a stopped run, change `output` in `JOB.json`
 to a new folder instead, then add `--reuse` with the earlier `result/` path to
 both `plan` and `run`. Stages whose inputs are unchanged are not paid again. See
 [Resume after a stop](../references/workflows.md#resume-after-a-stop).
-Apply a change without asking when the user asked for it to be made, the check
-passes and it can be undone. Otherwise ask first, and always ask when it deletes a
-file or touches client or private data. Get separate permission before sending a notice or posting
-anything.
+Review the selected patch and verify the check and recovery path before applying
+an authorised change. Confirm specific permission for deletion or changes to
+client or private data. Sending a notice or posting it needs separate approval.

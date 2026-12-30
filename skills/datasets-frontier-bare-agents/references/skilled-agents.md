@@ -16,19 +16,17 @@ Give a bare doer a skill when the skill's method matters to the job. Otherwise u
 
 |Option|What loads|
 |---|---|
-|`--skill PATH`|Copies that skill into each job and switches off every other listed skill. Repeatable.|
+|`--skill PATH`|Replaces the same-name skill in each job, discovers skills and switches off other listed skills. Repeatable.|
 |`--skills on`|Uses each job's `.claude/skills/` and hides nothing. Built-in skills stay listed.|
 |Neither|No skills or slash commands.|
 
-Prefer `--skill`. It also tells the agent to start the named skills without asking first. Every other approval rule still holds.
+With `--skill`, the worker may invoke a named skill without prompting. The user’s limits still apply.
 
 ## Isolate the job
 
-- Copy the job into a fresh folder, away from any repository you value.
-- Never nest job folders or overlap them with skill sources.
-- Check the copy's `.claude/settings.json` and `CLAUDE.md`, because both can load.
-- Expect parent memory files and parent `.claude/rules` folders to be left out.
-- Use another fresh copy when you change skills. Old files and off switches persist.
+- Use a fresh, isolated folder per worker. Include only the files the job needs. Keep each folder separate from other workers and skill sources.
+- Check the job’s `CLAUDE.md` and `.claude` content before launch. Skilled workers can load project settings and instructions inside the job. The launcher requests exclusion of parent memory files and parent `.claude/rules` folders.
+- Before discovery, `--skill` removes any existing `.claude/skills/<name>` in the worker folder and copies in the requested skill. It can also change `.claude/settings.json` before the first read, then disable other skills there. These changes can persist even if the launch fails. Use a new folder to avoid replacing existing work.
 
 A copied job is not a sandbox. Bash can reach other files and the network. Your `PreToolUse` guards still apply.
 
@@ -46,10 +44,10 @@ Pick the shortest row that does the job and pass it to `--tools`. The agent uses
 
 ## Get approval
 
-- **Free steps** are `--help`, reading skills, preparing files and checking results.
-- **Paid steps** are every valid launch. A valid launch spends money. There is no dry run. The launcher prints its plan line and starts without waiting.
-- Get explicit user approval for the model, job count, spending ceiling and data sent.
-- Get separate approval to push, post, delete or touch anything outside the copy.
+- `--help` and reading local files make no model calls. A valid launch has no dry run. It prints the plan and proceeds without waiting.
+- Check that approval covers the model, data, folders, local changes, tools and total spend. The printed figure allows one `--budget-usd` per worker and one for the probe.
+- With `--skill`, reserve another full budget per folder for discovery. Some folders share a read. Claude Code can start a model call before the launcher stops it. There is no discovery receipt, and the printed estimate and reported usage exclude it.
+- Include any separately authorised child launches. The launcher has no combined spending cap. Pushing, posting, deleting or acting outside the copy needs specific permission.
 - Write approved actions into the task. Tell the agent to stop and report if it needs more.
 
 ## Try one job
@@ -68,7 +66,7 @@ Save this as `<jobs>/task.md`. Leave `{NAME}` as it is: the launcher fills in ea
 
 Copy the failing project into a new folder `<jobs>/trial`. Follow [Isolate the job](#isolate-the-job).
 
-After approval, run one job. `--budget-usd 1` limits each run, not the total: this command can spend up to US$2, US$1 for the probe and US$1 for the worker. Finding the skills costs nothing, because that start is stopped before any model call.
+For this one-folder trial with `--skill` and `--budget-usd 1`, allow **US$3**. The plan shows US$2 for one worker and one probe. The extra US$1 covers possible discovery spend. Run only within the approved allowance.
 
 ```bash
 python -I -B scripts/run_tool_worker.py --prompt-file "<jobs>/task.md" --dirs "<jobs>/trial" --model sonnet --effort medium --tools Bash,Read,Edit,Glob,Grep --skill "<skills>/debugging" --budget-usd 1 --jobs 1 --out "<jobs>/trial.jsonl"
@@ -78,19 +76,19 @@ python -I -B scripts/run_tool_worker.py --prompt-file "<jobs>/task.md" --dirs "<
 
 1. Look for `skills kept` and `load check passed` in the launcher's own output (standard error). These prove setup, not use.
 2. Confirm exit 0 and `"ok": true` in the output file, and check `refused` there even when `ok` is true. If it is set, the trial has not passed: narrow the task or ask the user before you launch more.
-3. Find `session_id` in the job's `result.json`, then open that transcript under `projects` in the Claude configuration folder.
-4. Look for the core skill's instructions and a `Skill` call for each helper.
+3. Check the worker’s `result.json` and tool calls for evidence of skill use.
+4. If further evidence is needed and authorised, use `session_id` to check only the matching local transcript. Otherwise report any uncertainty about actual use.
 5. Review the diff and rerun the tests yourself.
 
-Run more jobs only after all five pass. Name each folder after `--dirs`, with a space between them, and get approval for the new total. Above 10 folders, add `--confirm-count` with the exact number.
+Start more jobs only after all five checks pass and approval covers the new total. Give each new folder after `--dirs`, separated by spaces. Above 10 folders, add `--confirm-count` with the exact number.
 
 ## Handle failures
 
 |Exit|Likely cause|
 |---|---|
-|2|Bad arguments, missing `SKILL.md` or overlapping folders|
-|4|Unreadable prompt file|
-|5|Missing or nested job, a `.claude` that is a link, more than 10 folders without the exact `--confirm-count`, missing Claude Code CLI or unlisted skill|
+|2|Bad arguments, missing `SKILL.md`, duplicate worker folders or overlap with a skill source|
+|4|Unreadable prompt file, output file could not be opened, or `--per-key` without `--key-file`|
+|5|Missing or nested jobs, linked settings or skill directories, wrong confirmation count, missing Claude Code CLI or failed discovery|
 |10|A worker failed, timed out or ended on a refusal|
 |11|Usage limit reached|
 |12|Probe failed or start-up load exceeded 15,000 tokens|

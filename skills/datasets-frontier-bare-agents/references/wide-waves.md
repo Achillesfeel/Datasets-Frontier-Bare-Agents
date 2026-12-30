@@ -14,19 +14,19 @@ python -I -B scripts/calibrate.py
 
 - In the output, read `battery_saver` and `on_mains` before the widths. If `battery_saver` is true or `on_mains` is false, ask the user to plug in and turn saver mode off, then run the check again and use the new widths. If the user cannot, keep `jobs` at `low` for the whole wave. A `null` value was not measured: go on. Saver mode makes timings misleading.
 - Treat the widths as estimates scaled from one laptop. The script cannot see plan limits, so start at `low`.
-- Write `WORK/task.md` and create the work folders under `WORK`.
+- Write `WORK/task.md` and create a separate fresh, isolated folder per worker under `WORK`.
 - Put a project name on the first line of `project.key` in each folder. This name is the folder's key, not a password or API key. The [wave launch](#launch-a-bounded-wave) limits how many workers run at once on one key. A folder without that file gets its own key, with no warning, so it is not counted with its project. Two agents on one project fought over its shared temp files.
 
 ## Steps that need authority
 
-- Ask the user to approve each launch, including reruns, and wait for a yes. An earlier general go-ahead does not count. The launcher prints its plan, then starts a paid probe without asking.
-- Agree with the user on folders, tools, width and total cap. Each launch's cap is `--budget-usd` times one more than its folder count, because the probe gets a worker's budget. The total cap is the sum over every launch you plan, including the one-folder check and any rerun.
-- Do not exceed any agreed limit until the user says yes.
+- Confirm approval covers the folders, data, model, tools, width and total spend, including any reruns. The launcher prints a plan and proceeds without waiting.
+- For each launch allow `--budget-usd` per folder plus one more for the probe. With `--skill`, also reserve one per folder for [possible discovery calls](commands.md#add-skills). The printed figure excludes discovery. There is no total cap flag.
+- Add the trial, each wave and any child launches. Stay within the approved total.
 - Name only the tools the task needs. Workers use them without prompting, and `Bash` can reach outside the folder. A copied work folder does not stop this.
 
 ## Check one folder first
 
-This example caps spending at US$1, including the probe.
+Allow US$1 for this example, including the probe.
 
 ```
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/a" --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 1 --timeout 600 --out "WORK/check.jsonl"
@@ -44,7 +44,7 @@ Save `WORK/control.json` as UTF-8. Its values override the launch flags. `jobs` 
 {"jobs": 2, "per_key": 1, "stagger": 5, "pause": false}
 ```
 
-This example caps spending at US$2.
+Allow US$2 for this wave, or US$3 including the one-folder trial.
 
 ```
 python -I -B scripts/run_tool_worker.py --prompt-file "WORK/task.md" --dirs "WORK/b" "WORK/c" "WORK/d" --model haiku --tools Read,Grep --budget-usd 0.50 --jobs 2 --key-file project.key --per-key 1 --control "WORK/control.json" --confirm-count 3 --timeout 600 --out "WORK/live.jsonl"
@@ -75,11 +75,11 @@ These come from one run of 198 small doers on one laptop, so treat them as start
 - Set `pause` to `true` to stop new starts. Running workers continue, and the launcher waits until you resume or interrupt it.
 - Press Ctrl+C in the launcher's terminal to stop the launcher and its worker trees. With no terminal, set `pause` to `true`, let running workers finish or reach `--timeout`, and tell the user the launcher still needs an interrupt. Files already changed stay changed.
 - Avoid force-killing the launcher on Linux, because workers can survive.
-- Rerun only folders whose latest row across all of this wave's `--out` files lacks `"ok": true`, or that have no row in any of them. The launcher appends to `--out` and does not skip finished folders, so give each launch its own file, such as `WORK/live-2.jsonl`, and keep the earlier files.
+- Rerun only folders with verified unfinished work and approval to retry. Check the latest row across all of this wave's `--out` files. If there is no row in any of them, inspect the changes and receipts first. A missing record alone cannot establish that a worker did nothing. Use fresh folders for approved retries. The launcher appends and does not skip finished work, so give each launch its own file, such as `WORK/live-2.jsonl`, and keep the earlier files.
 
 ## Failures
 
-- **Exit 4** means an unreadable prompt file or `--per-key` without `--key-file`.
+- **Exit 4** means an unreadable prompt, `--per-key` without `--key-file`, or an `--out` file the launcher could not open. In the last case it stopped before discovery or a worker launch.
 - **Exit 5** means a setup problem, such as a missing folder or wrong confirmation count.
 - **Exit 10** means at least one worker failed. Read its `error` in that launch's `--out` file.
 - **Exit 11** means a usage limit. Stop and tell the user, with any reset time in the worker's `error` in that launch's `--out` file. If the launcher printed `no worker started`, the probe met the limit and there is no row: take the reset time from that line. Relaunch only after that time has passed and the user approves the launch. With no reset time, ask the user when to try again.
