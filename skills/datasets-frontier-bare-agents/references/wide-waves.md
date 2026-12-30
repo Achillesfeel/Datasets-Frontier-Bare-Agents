@@ -79,7 +79,7 @@ These come from one run of 198 small doers on one laptop, so treat them as start
 
 ## Failures
 
-- **Exit 4** means an unreadable prompt file or `--per-key` without `--key-file`.
+- **Exit 4** means an unreadable prompt, `--per-key` without `--key-file`, or an `--out` file the launcher could not open. In the last case it stopped before discovery or a worker launch.
 - **Exit 5** means a setup problem, such as a missing folder or wrong confirmation count.
 - **Exit 10** means at least one worker failed. Read its `error` in that launch's `--out` file.
 - **Exit 11** means a usage limit. Stop and tell the user, with any reset time in the worker's `error` in that launch's `--out` file. If the launcher printed `no worker started`, the probe met the limit and there is no row: take the reset time from that line. Relaunch only after that time has passed and the user approves the launch. With no reset time, ask the user when to try again.

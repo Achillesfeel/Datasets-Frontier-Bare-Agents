@@ -13,7 +13,7 @@ Yes. This benchmark tests whether a reviewer catches a faulty proposal that pass
 
 ## Check it yourself
 
-From the Agent Workflows repository root, run both commands offline with Python 3.10 or later.
+From the Bare Agents repository root, run both commands offline with Python 3.10 or later.
 
 ```sh
 python -I -B benchmarks/score.py

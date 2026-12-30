@@ -137,7 +137,7 @@ This cap fits up to three packets.
 - A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the probe included. After Ctrl+C no further packet is sent.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
 - Measured: Haiku found 99 of 100 planted markers in packs from 0.5 to 2.3 MB of code, in 12 to 30 seconds each. Twelve of sixteen 2 MB packs of run notes were refused as too long (about 1.1 to 1.27 million tokens). Split in two, about 0.5 to 0.64 million tokens each, all 24 were read.
-- Both JSONL files append. Use a fresh `--out-dir` for each run, except to rerun failed grouped packets: keep that `--out-dir`, because `questions.py check` reads the last row for each packet.
+- Both JSONL files append. Use a fresh `--out-dir` per launch. For grouped questions use one launch per job. The 2.8.11 one-shot receipt identifies answer names without digests. Prefetch requires a successful last attempt and exactly one matching success on this route. Keep completed work and use a new job for any approved retry. See [check and retry](#check-and-retry).
 
 ## Run doers
 
@@ -234,7 +234,7 @@ python -I -B scripts/synthesis_check.py "WORK/FINDERS.json" "WORK/SYNTHESIS.json
 - It never opens cited files. Read each claim against its source.
 - Exit 0 means the fields agree, 1 means findings and 2 means an input error.
 - See [synthesis](synthesis.md) for the row format.
-- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to ask Prefetch's live index several things in one run. It starts no model and costs nothing. See [checking a finding](full-guide.md#checking-a-finding) for the command.
+- Use [`bridge_batch.py`](../scripts/bridge_batch.py) to ask Prefetch's live index several things in one run. It launches no paid reader. A meaning search can reload the local embedding model. See [checking a finding](full-guide.md#checking-a-finding) for the command.
 
 ## Grouped questions
 

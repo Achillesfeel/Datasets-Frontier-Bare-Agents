@@ -80,7 +80,7 @@ python -I -B scripts/run_tool_worker.py --prompt-file "<jobs>/task.md" --dirs "<
 4. If further evidence is needed and authorised, use `session_id` to check only the matching local transcript. Otherwise report any uncertainty about actual use.
 5. Review the diff and rerun the tests yourself.
 
-Before adding jobs, check the trial and remaining authority. Give each new folder after `--dirs`, separated by spaces. Above 10 folders, add `--confirm-count` with the exact number.
+Start more jobs only after all five checks pass and approval covers the new total. Give each new folder after `--dirs`, separated by spaces. Above 10 folders, add `--confirm-count` with the exact number.
 
 ## Handle failures
 
