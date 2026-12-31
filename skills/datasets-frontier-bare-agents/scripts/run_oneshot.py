@@ -352,32 +352,35 @@ def identify(row: dict) -> None:
     """Say which input and which answer file a receipt is about: packet_path is the packet's full path and answer_name
     the answer's file name. Every row gets them, a failed or unstarted one included, so a checker can tell the last
     attempt for one input from a row about another file of the same name."""
-    try:
-        row.setdefault("packet_path", str(Path(row["packet"]).resolve()))
-    except (OSError, RuntimeError):   # a link loop, or a drive that went away: the full path as typed still says which file
-        row.setdefault("packet_path", os.path.abspath(row["packet"]))
-    row.setdefault("answer_name", Path(row["answer"]).name)
+    packet, answer = row.get("packet"), row.get("answer")
+    if isinstance(packet, str) and packet:
+        try:
+            row.setdefault("packet_path", str(Path(packet).resolve()))
+        except (OSError, RuntimeError):   # a link loop, or a drive that went away: the full path as typed still says which file
+            row.setdefault("packet_path", os.path.abspath(packet))
+    if isinstance(answer, str) and answer:
+        row.setdefault("answer_name", Path(answer).name)
 
 
-def packet_warnings(prompt_file: str, packets: list[Path]) -> list[str]:
+def packet_warnings(prompt_file: str | None, packets: list[Path]) -> list[str]:
     """What in the packet list is probably not a packet. Nothing is left out: each of these is still sent."""
     warnings = []
     try:
-        prompt = Path(prompt_file).resolve()
+        prompt = Path(prompt_file).resolve() if prompt_file else None
     except (OSError, RuntimeError):
         prompt = None
-    names = {p.name.casefold() for p in packets}
+    names = {(p.parent, p.name.casefold()) for p in packets}
     for p in packets:
         low = p.name.casefold()
-        try:
-            same = prompt is not None and p.resolve() == prompt
-        except (OSError, RuntimeError):
+        try:   # samefile: macOS keeps the case that was typed, so two spellings of one file do not compare equal
+            same = prompt is not None and (p.resolve() == prompt or p.samefile(prompt))
+        except (OSError, RuntimeError, ValueError):
             same = False
         if same:
             warnings.append(f"{p.name} is the prompt file and would also be sent as a packet")
         elif re.fullmatch(r"(brief|steps)([-_. ].*)?\.[^.]+", low):
-            warnings.append(f"{p.name} looks like a brief or a prompt, not a packet, and would be sent as a packet")
-        elif low.endswith(".wide.md") and low[:-len(".wide.md")] + ".md" in names:
+            warnings.append(f"{p.name} may be a brief or a prompt: check that it is meant to be a packet, because it would be sent as one")
+        elif low.endswith(".wide.md") and (p.parent, low[:-len(".wide.md")] + ".md") in names:
             warnings.append(f"{p.name} is the wider packet of {p.name[:-len('.wide.md')]}.md: both would be sent, as two agents")
     return warnings
 
@@ -656,7 +659,7 @@ def show_plan(a, steps, packets, ceiling, jobs):
     print(json.dumps({"model": a.model, "packets": len(packets), "jobs": jobs, "probe_usd": bare.ONESHOT_PROBE_USD,
                       "ceiling_usd": round(ceiling, 10), "prompt_bytes": sum(sizes), "too_large": over,
                       "confirm_count": len(packets) if len(packets) > CONFIRM_ABOVE else None,
-                      "packet_names": [p.name for p in packets], "warnings": packet_warnings(a.prompt_file, packets)}))
+                      "packet_names": [p.name for p in packets], "warnings": packet_warnings(getattr(a, "prompt_file", None), packets)}))
     return 10 if over else 0
 
 
@@ -716,7 +719,7 @@ def launch(a, packets, steps, jobs, ceiling):
     except OSError as exc:
         print(f"run_oneshot: cannot read a packet: {exc}", file=sys.stderr)
         return 2
-    for warning in packet_warnings(a.prompt_file, packets):   # said, never acted on: the same packets are sent
+    for warning in packet_warnings(getattr(a, "prompt_file", None), packets):   # said, never acted on: the same packets are sent
         print(f"run_oneshot: WARNING {warning}", file=sys.stderr, flush=True)
     if big:
         print(f"run_oneshot: {len(big)} packet(s) are over {WARN_BYTES / 1e6:.1f} MB ({', '.join(big[:4])}{'...' if len(big) > 4 else ''}): "

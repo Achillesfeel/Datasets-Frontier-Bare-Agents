@@ -1901,6 +1901,7 @@ def test_plan_names_every_packet_and_warns_about_files_that_are_not_packets(tmp_
     monkeypatch.setattr(ro, "probe", lambda *a: pytest.fail("paid probe"))
     for name in ("brief.md", "unit-a.md", "unit-a.wide.md", "lonely.wide.md"):
         (tmp_path / name).write_text("text", encoding="utf-8")
+    assert ro.packet_warnings(None, [tmp_path / "x" / "a.wide.md", tmp_path / "y" / "a.md"]) == []   # another folder's a.md is not its narrow packet
     assert run(tmp_path, "--packets-dir", str(tmp_path), "--jobs", "2", "--plan") == 0
     plan = json.loads(capsys.readouterr().out)
     # Nothing is left out: the warning is advice, and the count and the ceiling still cover every file.
