@@ -117,4 +117,4 @@ python -m pytest -q -rs tests
 
 There is one test file for each script, and one each for shared rules, worker limits, the examples, the benchmark and the links in the guides. They work offline and call no model. `-rs` lists each skipped test and why, such as a check that needs Linux.
 
-**2.8.12** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Full guide](skills/datasets-frontier-bare-agents/references/full-guide.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)
+**2.8.13** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Full guide](skills/datasets-frontier-bare-agents/references/full-guide.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)

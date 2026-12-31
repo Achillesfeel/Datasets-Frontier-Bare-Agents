@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.13
+
+- `run_oneshot.py` records what each receipt is about: `packet_path`, `answer_name`, `prompt_sha256` and, when the answer was written, `answer_sha256`. Prefetch 1.15.0 already checked these fields, but no release wrote them, so its checks fell back to the answer's name and an answer edited after its run passed. Earlier receipts stay readable.
+- `run_oneshot.py --plan` lists `packet_names` and `warnings`. It warns when the prompt file, a brief or a wider packet (`NAME.wide.md`) is among the packets: one unit beside those three planned as four paid agents. A launch prints the same warnings. Nothing is left out or refused.
+- `run_chain.py` starts its launcher with `-B`, so a chain run no longer writes `__pycache__` into the skill folder. One test's `--help` runs did the same and now pass `-B` too.
+- The guides carry again what the 2.8.11 rewrite dropped: workers spend on the login `CLAUDE_CONFIG_DIR` names, do not use Haiku to draft a check and an unset `check_model` falls back to `model`, check a `context` packet for private data, name the one launcher an orchestrator may call, keep worker folders away from any repository, and commit a worktree's changes on a named branch before it goes.
+- The guides say to keep the job folder private and outside any Git checkout, to give `--packets-dir` a folder that holds only packets, and that a batch whose adoption was interrupted is paid again.
+- The example job maker also pairs 2.8.13 with Prefetch 1.15.4.
+
 ## 2.8.12
 
 - Correct the one-shot timeout help, distinguish unknown worker and probe costs, and explain inferred recovery and failures retained across chain retries. Recognise the Prefetch 1.15.3 installation alongside earlier pairs.
