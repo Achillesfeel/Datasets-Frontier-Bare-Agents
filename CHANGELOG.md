@@ -7,6 +7,8 @@
 - `run_chain.py` starts its launcher with `-B`, so a chain run no longer writes `__pycache__` into the skill folder. One test's `--help` runs did the same and now pass `-B` too.
 - The guides carry again what the 2.8.11 rewrite dropped: workers spend on the login `CLAUDE_CONFIG_DIR` names, do not use Haiku to draft a check and an unset `check_model` falls back to `model`, check a `context` packet for private data, name the one launcher an orchestrator may call, keep worker folders away from any repository, and commit a worktree's changes on a named branch before it goes.
 - The guides say to keep the job folder private and outside any Git checkout, to give `--packets-dir` a folder that holds only packets, and that a batch whose adoption was interrupted is paid again.
+- With `--contract`, a row records how many `missing_context` entries its answer lists, and the summary says how many `complete` answers have one. In one job of 13 readers, two answered `complete` and were wrong only because their packets left out the test file.
+- The command guide says that one prompt file serves the whole batch, and that a launch never skips a packet that already has an answer: in the same `--out-dir` it deletes the earlier answer and pays again.
 - The example job maker also pairs 2.8.13 with Prefetch 1.15.4.
 
 ## 2.8.12

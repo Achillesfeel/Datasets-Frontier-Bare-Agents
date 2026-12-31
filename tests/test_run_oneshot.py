@@ -1928,3 +1928,24 @@ def test_a_launch_says_the_same_warnings_and_still_sends_every_packet(tmp_path, 
         cmd, 0, stream(said_answer("ok"), RESULT), ""))
     assert run(tmp_path, "--packets-dir", str(tmp_path), "--jobs", "1") == 0
     assert len(sent) == 2 and "WARNING steps.md is the prompt file" in capsys.readouterr().err
+
+
+# 13 readers answered `complete`; two were wrong because their packets left out the test file, and said so in
+# missing_context. The summary showed only the status counts, so nothing surfaced it.
+@pytest.mark.usefixtures("claude_on_path")
+def test_summary_counts_complete_answers_that_list_missing_context(tmp_path, monkeypatch, capsys):
+    for name in ("gap.md", "whole.md"):
+        (tmp_path / "in").mkdir(exist_ok=True)
+        (tmp_path / "in" / name).write_text(name, encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    lacks = [{"symbol_or_range": "tests/test_x.py", "reason": "not in the packet"}]
+
+    def agent(cmd, **kw):
+        reply = good(missing_context=lacks if "gap.md" in kw["input"] else [])
+        return subprocess.CompletedProcess(cmd, 0, stream(said_answer(json.dumps(reply)), RESULT), "")
+    monkeypatch.setattr(ro.bare, "run_tree", agent)
+    assert run(tmp_path, "--packets-dir", str(tmp_path / "in"), "--out-dir", str(tmp_path / "out"), "--jobs", "1", "--contract") == 0
+    rows = {Path(r["packet"]).name: r for r in map(json.loads, (tmp_path / "out" / "results.jsonl").read_text(encoding="utf-8").splitlines())}
+    assert (rows["gap.md"]["contract"]["missing_context"], rows["whole.md"]["contract"]["missing_context"]) == (1, 0)
+    said = capsys.readouterr().err
+    assert "1 complete answer(s) also list missing_context (gap.md)" in said

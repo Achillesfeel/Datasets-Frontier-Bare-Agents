@@ -531,6 +531,8 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         errors = check_contract(obj, body, warnings)
         row["contract"] = {"ok": not errors, "errors": errors, "warnings": warnings,
                            "status": obj["status"] if not errors else None}
+        if not errors:   # a reader can answer `complete` and still say what it was not shown
+            row["contract"]["missing_context"] = len(obj["missing_context"])
         found = recover_contract(text, body) if obj is None else None
         if found:   # never repaired silently: kept beside the answer, and accepted only with --accept-embedded-json
             saved = recovered_path(out)
@@ -699,6 +701,11 @@ def summarise(a, rows, total, say):
     if a.contract:
         counts = {s: sum(r.get("contract", {}).get("status") == s for r in rows) for s in STATUSES}
         say("contract statuses " + json.dumps(counts))
+        gaps = [Path(str(r.get("packet", ""))).name for r in rows
+                if r.get("contract", {}).get("status") == "complete" and r["contract"].get("missing_context")]
+        if gaps:
+            say(f"{len(gaps)} complete answer(s) also list missing_context ({', '.join(gaps[:4])}{'...' if len(gaps) > 4 else ''}): "
+                "read what each was not shown before you rely on it. A reader cannot rule out what its packet left out")
         held = sum(1 for r in rows if not r["ok"] and r.get("contract", {}).get("recoverable"))
         if held:
             say(f"{held} failed answer(s) hold one valid contract object inside prose, saved as NAME.recovered.json: "

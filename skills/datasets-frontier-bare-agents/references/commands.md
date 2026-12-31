@@ -104,7 +104,7 @@ python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packets-dir 
 
 This cap fits up to three packets.
 
-- `--prompt-file`, `--model` and `--budget-usd` are required.
+- `--prompt-file`, `--model` and `--budget-usd` are required. One prompt file serves the whole batch: there is no per-packet question. When each packet needs its own question, either run one launch per question with `--packet`, or send copies of the packets with the question added and keep the originals. A Prefetch `job_packet.py` packet that you edit no longer matches `packet_sha256` in its `manifest.json`, so check answers against the original.
 - Choose `--packet FILE`, which you can repeat, or `--packets-dir`. `--glob` defaults to `*.md`. Every file the glob matches in that folder is sent as one paid agent each, the prompt file, a brief and a wider packet included. Only an earlier run's answers and logs are left out. Keep the packets in a folder of their own.
 - `--effort` is optional.
 - `--jobs` takes 1 to 16 and is required for more than one packet.
@@ -120,6 +120,7 @@ This cap fits up to three packets.
 
 - `--contract` requires one JSON object with `status`, `answer`, `evidence`, `proposed_edits`, `missing_context` and `uncertainties`.
 - Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
+- A `complete` answer can still list `missing_context`. Read it before you rely on the answer: a reader cannot rule out what its packet left out, so "not covered" or "not used" means only "not in this packet". From 2.8.13 the row records the count as `contract.missing_context`, and the summary says how many complete answers have one.
 - A cited file missing from the packet raises a warning, not a failure.
 - When the latest matching `results.jsonl` receipt shows a successful run and an accepted `needs_context` contract, keep `NAME.answer.md` in its run folder. Build one wider packet with Prefetch's `packet.py --for slice --missing-from NAME.answer.md` and the same `--root` and `--brief`. Once it builds successfully, give the new packet to a fresh agent. Do not start a third pass.
 - Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
@@ -289,7 +290,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 | 12 | The probe failed or loaded too much | Fix the login or find the extra context |
 | 129 or 143 | A hang-up or stop signal ended a doer launch on Linux or macOS | Check rows, then run unfinished folders |
 
-- No launcher here has `--resume`. List unfinished packets or folders yourself. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
+- No launcher here has `--resume`. List unfinished packets or folders yourself. A one-shot launch never skips a packet that already has an answer: in the same `--out-dir` it deletes the earlier answer before it starts, and it pays again. After a pilot, launch only the packets that are left, with `--packet` or from a folder that holds only those, into a fresh `--out-dir`. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
 - Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
 - Allow for another probe and any `--skill` discovery before each authorised retry.
 - `calibrate.py` exits 0, or 2 for a bad option.
