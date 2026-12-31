@@ -806,11 +806,19 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
         out = out_dir / names[packet]
         limited = stop.is_set()
         problem = "usage limit" if limited else ""
+        aside = None
         try:   # an earlier run's files must not pass for this run's answer
             for old in (out, recovered_path(out)):
                 if not limited and old.resolve() not in inputs:   # never delete a packet of this run, or the answer of a packet not started
                     try:
-                        old.unlink(missing_ok=True)
+                        if old is out and out.is_file() and not out.is_symlink():
+                            # Set aside, not deleted: it was paid for, and this attempt may fail. The .part name keeps it
+                            # from being sent as a packet or read as this run's answer.
+                            kept = part_path(out)
+                            os.replace(out, kept)
+                            aside = kept
+                        else:
+                            old.unlink(missing_ok=True)
                     except OSError:
                         if old.is_dir() and not old.is_symlink():   # macOS says only "Operation not permitted"
                             raise OSError(f"a directory is in the way at {old}") from None
@@ -818,6 +826,11 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
         except (OSError, RuntimeError) as exc:   # RuntimeError: resolve() on a link loop, up to Python 3.12
             problem += ("; " if problem else "") + f"cannot clear the earlier answer: {exc}"
         if problem:   # still one row, so "rerun the rows with ok false" needs no hand work
+            if aside is not None:   # nothing was sent, so the earlier answer goes back where it was
+                try:
+                    os.replace(aside, out)
+                except OSError:
+                    problem += f"; the earlier answer is kept in {aside}"
             row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, []),
                    "error": f"not started: {problem}", "cost_usd": 0, "cost_known": True}
             with lock:
@@ -832,6 +845,14 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
         except Exception as exc:   # one failed packet must not cancel the others
             row = {"packet": str(packet), "answer": str(out_dir / names[packet]), "ok": False, **receipt({}, []),
                    "error": f"{type(exc).__name__}: {exc}"}
+        if aside is not None:
+            if row.get("ok"):   # replaced by this run's answer
+                try:
+                    aside.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            else:   # this attempt gave no answer to rely on: say where the earlier paid one is
+                row["earlier_answer"] = str(aside)
         if row.get("limit_hit"):
             stop.set()
         with lock:

@@ -2437,3 +2437,21 @@ def test_every_python_the_skill_starts_is_told_to_write_no_bytecode():
             found.append(path.name)
             assert '"-B"' in start[1] or '"-c"' in start[1], f"{path.name}: {start[0][:80]}"
     assert len(found) >= 5, found
+
+
+def test_the_stand_in_launcher_rehearses_a_whole_chain_without_a_model(tmp_path):
+    stand_in = SCRIPTS.parent / "examples/loop/stand_in.py"
+    (tmp_path / "src").mkdir()
+    for name in ("a.md", "b.md"):
+        (tmp_path / "src" / name).write_text(f"# {name}\n\nThis line of {name} has more than eight plain words in it.\nA second line that is long enough to be edited once.\n", encoding="utf-8")
+    (tmp_path / "RULES.md").write_text("R1: be plain\n", encoding="utf-8")
+    tier = {"model": "m", "jobs": 2, "budget_usd": 0.01}
+    config = tmp_path / "chain.json"
+    config.write_text(json.dumps({"source_root": "src", "rules_file": "RULES.md", "workflows": [{"name": "A", "slices": [["a.md"], ["b.md"]]}],
+                                  "tiers": {"readers": {**tier, "lenses": 2}, "writers": tier, "reviewers": {**tier, "lenses": 2}, "deciders": tier}}),
+                      encoding="utf-8")
+    assert run_chain.main(["run", str(config), "--launcher", str(stand_in), "--launcher-overhead-usd", "0", "--cap-usd", "1"]) == 0
+    summary = (tmp_path / "chain-out" / "final" / "SUMMARY.md").read_text(encoding="utf-8")
+    assert "picks: 4 handed back, 4 confirmed on their line" in summary and "edits that fit their file 2" in summary
+    assert "9/9 answered" in summary                     # 4 readers, 2 writers, 2 reviewers and 1 decider
+    assert (tmp_path / "src" / "a.md").read_text(encoding="utf-8").startswith("# a.md")   # nothing is applied

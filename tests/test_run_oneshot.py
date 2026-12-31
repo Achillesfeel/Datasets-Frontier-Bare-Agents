@@ -1949,3 +1949,23 @@ def test_summary_counts_complete_answers_that_list_missing_context(tmp_path, mon
     assert (rows["gap.md"]["contract"]["missing_context"], rows["whole.md"]["contract"]["missing_context"]) == (1, 0)
     said = capsys.readouterr().err
     assert "1 complete answer(s) also list missing_context (gap.md)" in said
+
+
+# A rerun into the same --out-dir deleted the earlier answer before it started. When the new attempt then failed,
+# the only copy of a paid answer was gone.
+def test_a_failed_rerun_keeps_the_earlier_answer_and_a_good_one_replaces_it(tmp_path, monkeypatch):
+    argv, out, packets = batch(tmp_path, monkeypatch)
+    assert ro.main(argv) == 0
+    answer = out / "p0.answer.md"
+    first = answer.read_bytes()
+    monkeypatch.setattr(ro.bare, "run_tree", lambda cmd, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, kw["timeout"])))
+    assert ro.main(argv) == 10
+    row = rows_of(out)[-1]
+    assert row["ok"] is False and not answer.exists()                      # a failed attempt never passes for an answer
+    kept = Path(row["earlier_answer"])
+    assert kept.parent == out and ro.PART.fullmatch(kept.name) and kept.read_bytes() == first
+
+    reply_with(monkeypatch, GOOD)
+    assert ro.main(argv) == 0
+    assert rows_of(out)[-1]["ok"] is True and "earlier_answer" not in rows_of(out)[-1] and answer.is_file()
+    assert [p.name for p in out.iterdir() if ro.PART.fullmatch(p.name)] == [kept.name]   # the good run set nothing new aside

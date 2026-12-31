@@ -290,7 +290,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 | 12 | The probe failed or loaded too much | Fix the login or find the extra context |
 | 129 or 143 | A hang-up or stop signal ended a doer launch on Linux or macOS | Check rows, then run unfinished folders |
 
-- No launcher here has `--resume`. List unfinished packets or folders yourself. A one-shot launch never skips a packet that already has an answer: in the same `--out-dir` it deletes the earlier answer before it starts, and it pays again. After a pilot, launch only the packets that are left, with `--packet` or from a folder that holds only those, into a fresh `--out-dir`. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
+- No launcher here has `--resume`. List unfinished packets or folders yourself. A one-shot launch never skips a packet that already has an answer: in the same `--out-dir` it pays again. From 2.8.13 the earlier answer is set aside under a `.part` name while the new attempt runs. A good new answer replaces it. A failed attempt leaves it there, and the row names it as `earlier_answer`. After a pilot, launch only the packets that are left, with `--packet` or from a folder that holds only those, into a fresh `--out-dir`. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
 - Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
 - Allow for another probe and any `--skill` discovery before each authorised retry.
 - `calibrate.py` exits 0, or 2 for a bad option.

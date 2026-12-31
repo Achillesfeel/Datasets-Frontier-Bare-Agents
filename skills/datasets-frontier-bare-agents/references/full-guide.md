@@ -155,6 +155,7 @@ Each row was measured once on a real job. Treat it as a starting point.
 - [Commands](commands.md) lists every flag, output and exit code, with examples.
 - [Skilled agents](skilled-agents.md) covers giving a doer skills, the tools each doer needs and sixteen example profiles.
 - [Wide waves](wide-waves.md) covers running the upper setting and merging what many doers hand back.
+- [The complete loop](complete-loop.md) repeats a chain over a held Prefetch lane, with a free rehearsal.
 - [Chains](chains.md) covers `run_chain.py`, a chain of one-shots across models with a script check between tiers and a decider at the top.
 - [Workflows](workflows.md) covers `workflow.py` jobs, recipes and the witness check.
 - [Synthesis](synthesis.md) covers the structured citation check.

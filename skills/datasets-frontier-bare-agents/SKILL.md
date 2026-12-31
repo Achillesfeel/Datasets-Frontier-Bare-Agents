@@ -39,7 +39,7 @@ After each result, ask what a careful engineer would do now. Failed: find out wh
 - Pick the model from [which model for which job](references/full-guide.md#which-model-for-which-job).
 - Use `run_oneshot.py` to read a complete packet without tools. Supply your own text or use a [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) packet.
 - Use `run_tool_worker.py` for a doer that must edit or test, with its own folder and the fewest tools. To give the doer a skill, read [skilled agents](references/skilled-agents.md) first.
-- Use `run_chain.py` for [one-shots across models](references/chains.md).
+- Use `run_chain.py` for [one-shots across models](references/chains.md). To repeat it over a held Prefetch lane and read only the last tier's result, follow [the complete loop](references/complete-loop.md).
 - Use `workflow.py` to propose a locally checked patch to known text files, by a pair or a longer recipe. See the [examples](examples/README.md).
 
 For an uncertain or costly change, consider the [measured route](references/workflows.md#start-from-a-brief). The `brief` and `check` commands plan for free by default. Adding `--execute --cap-usd APPROVED_USD` to either starts a paid draft with its own probe. Budget each draft and the final run separately within the approved total.
