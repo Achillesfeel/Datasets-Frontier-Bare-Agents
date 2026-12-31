@@ -10,7 +10,7 @@
 - With `--contract`, a row records how many `missing_context` entries its answer lists, and the summary says how many `complete` answers have one. In one job of 13 readers, two answered `complete` and were wrong only because their packets left out the test file.
 - The command guide says that one prompt file serves the whole batch, and that a launch never skips a packet that already has an answer.
 - A rerun into the same `--out-dir` no longer deletes the earlier answer before it starts. The answer is set aside under a `.part` name, replaced by a good new one, and kept and named as `earlier_answer` in the row when the new attempt fails.
-- New guide, [the complete loop](skills/datasets-frontier-bare-agents/references/complete-loop.md): a chain repeated over a held Prefetch lane, with only the last tier's result read by the conductor. `examples/loop/stand_in.py` rehearses it without a model. A test now pins the key lesson lines of the skill page and guides, so a rewrite that drops one fails.
+- New guide, [the complete loop](skills/datasets-frontier-bare-agents/references/complete-loop.md): a chain repeated over a held Prefetch lane, with only the last tier's result read by the conductor. `examples/loop/stand_in.py` rehearses it without a model. The guide adds a drift check, where an adversarial reviewer holds the original goal and is proved on planted cheats, and an adoption gate, where an independent reviewer passes or blocks each edit before anything is applied. Each has a prompt file under `examples/loop/` and was tried once. A test now pins the key lesson lines of the skill page and guides, so a rewrite that drops one fails.
 - The example job maker also pairs 2.8.13 with Prefetch 1.15.4.
 
 ## 2.8.12

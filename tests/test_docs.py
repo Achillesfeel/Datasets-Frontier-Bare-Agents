@@ -92,7 +92,8 @@ LESSONS = {
         "Every file the glob matches in that folder is sent as one paid agent each",
     ],
     "references/skilled-agents.md": ["away from any repository you value", "Never remove a guard to clear a refusal"],
-    "references/complete-loop.md": ["Read only `final/`", "Not yet run"],
+    "references/complete-loop.md": ["Read only `final/`", "Not yet run", "The conductor is the fifth stage",
+                                    "A reviewer that adopts a planted change is not checking", "Apply nothing while the gate is closed"],
 }
 
 
