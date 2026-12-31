@@ -646,7 +646,7 @@ class Chain:
         d = self.out / stage
         put(d / "steps.md", STEPS)
         start = time.time()
-        cmd = [sys.executable, str(self.launcher), "--prompt-file", str(d / "steps.md"), "--packets-dir", str(d / "packets"),
+        cmd = [sys.executable, "-B", str(self.launcher), "--prompt-file", str(d / "steps.md"), "--packets-dir", str(d / "packets"),
                "--model", str(t["model"]), "--effort", str(t["effort"]), "--jobs", str(t["jobs"]),
                "--budget-usd", str(t["budget_usd"]), "--out-dir", str(d / "answers")]
         if n > 10:
