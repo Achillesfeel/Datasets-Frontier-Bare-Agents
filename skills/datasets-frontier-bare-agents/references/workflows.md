@@ -133,6 +133,7 @@ US$0.12 a job. It used a corrected brief and these job keys:
 - `recipe` set to `gated`, and `ladder` set to `["haiku", "sonnet", "opus"]`.
 - `check_model` set to `opus`. Sonnet cost about half as much per check in the study scripts.
   With precise requests and Haiku drafting the check, the ladder got 27 of 48 runs right and stopped 20 times.
+  Do not use Haiku to draft the check.
 - `stop_if_baseline_passes` and `share_check_output` set to `true`. Both default to
   `false`. The second sends check log text to a model, so first read
   [Set up the job](#set-up-the-job).
@@ -194,8 +195,8 @@ assert, any other error or a module that cannot load prints one line and exits 1
 1. With `brief_file` set, `python -I -B workflow.py check JOB.json` plans the draft
    and its probe for free ([where to run it](#run-the-commands)).
    To execute this paid step within the approved data, model and spend, add
-   `--execute --cap-usd APPROVED_USD`. Set `check_model` to `opus` or `sonnet`
-   to override `model`. The job needs no `check` yet. `plan` and `run` require one.
+   `--execute --cap-usd APPROVED_USD`. Set `check_model` to `opus` or `sonnet`:
+   left unset it falls back to `model`, and Haiku could not draft a usable check for 20 of 48 runs. The job needs no `check` yet. `plan` and `run` require one.
 2. Read `CHECK.draft.py` in `output` and compare each assert with the brief. If an
    assert disagrees with the brief, or `"compiles"` is `false`, do not use it.
    Settle the difference from what the user typed, or ask if it is not there. Add
@@ -286,6 +287,9 @@ The earlier approval covered the earlier run only. Show the user the new plan's
   the earlier run's total. Each reused `<stage>/<batch>/` holds the copied
   `answers/` and a `reused.json` marker.
 - The earlier folder is only read. A resumed run can itself be resumed.
+- A reused batch is adopted in two steps: its `reused.json` says `"state": "pending"` before the answers are copied and
+  `"accepted"` after. If a resumed run was stopped during that copy, a later `--reuse` of its output does not take the
+  batch and pays for it again. To keep the paid work, resume from the run it was copied from.
 - An alias such as `haiku` counts as the same model even if the provider has moved
   it since. Omit the flag after an update to Bare Agents, or when you cannot confirm
   that each alias still names the model it named when the earlier run was made.

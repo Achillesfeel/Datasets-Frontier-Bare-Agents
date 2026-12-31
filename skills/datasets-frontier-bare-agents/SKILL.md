@@ -7,7 +7,7 @@ description: 'Scripts that launch separate model runs, paid from a budget. Use w
 
 Pick the agent, limit its tools and measure the result.
 
-Keep inputs small. Later turns can carry earlier context, so gather evidence once and reserve extra calls for work that needs judgement.
+Cost follows turns times context: every tool call re-reads the whole conversation. So scripts fetch, cheap no-tools agents read, and a strong model is spent only where judgement is needed. Keep inputs small and gather evidence once.
 
 ## Find the scripts
 
@@ -45,7 +45,7 @@ After each result, ask what a careful engineer would do now. Failed: find out wh
 For an uncertain or costly change, consider the [measured route](references/workflows.md#start-from-a-brief). The `brief` and `check` commands plan for free by default. Adding `--execute --cap-usd APPROVED_USD` to either starts a paid draft with its own probe. Budget each draft and the final run separately within the approved total.
 
 1. State the whole job. `workflow.py brief` drafts a list of what to state. The user must read and correct it, then save it as the job's `brief_file`. A precise request can skip the draft.
-2. Use `workflow.py check` if you need a draft check. Read it before running it. In isolation, verify it catches the fault and accepts the intended behaviour. In the study scripts Sonnet cost about half as much per check as Opus. With precise requests and Haiku drafting the check, the ladder got 27 of 48 runs right and stopped 20 times.
+2. Use `workflow.py check` if you need a draft check. Read it before running it. In isolation, verify it catches the fault and accepts the intended behaviour: a wrong check certifies a wrong patch, and the measured runs ran their checks unread. Set `check_model`: left unset it falls back to the job's `model`. Use Opus as `check_model` when a wrong patch is costly. In the study scripts Sonnet cost about half as much per check as Opus. Do not use Haiku to draft the check: with precise requests and Haiku drafting it, the ladder got 27 of 48 runs right and stopped 20 times.
 3. Recipe `gated` with a model `ladder` then runs behind that check. The measured runs set `stop_if_baseline_passes` and `share_check_output` to `true`. Both default to `false`. The second sends check log text to a model.
 
 On 24 jobs with a simulated user, the shipped commands gave 23 correct and none wrong with Opus drafting the check, and 19 correct and 3 wrong with Sonnet. In the separate study scripts, Opus alone got 22 of 48 vague requests right. With precise requests, Sonnet alone fixed all 36 runs needing a repair (18 jobs run twice). The ladder helped on the six runs where nothing should change.
@@ -64,12 +64,13 @@ Unread drafts gave 14 of 48 correct and 30 wrong patches. One typed line gave 25
 
 ## Plan, then launch
 
-Use the full script paths below after Claude Code expands the skill directory. For a copied skill or manual shell command, substitute the actual [skill folder](#find-the-scripts) first. Replace `WORK` with the full path to your job folder. Use `python3` if `python` is not found.
+Use the full script paths below after Claude Code expands the skill directory. For a copied skill or manual shell command, substitute the actual [skill folder](#find-the-scripts) first. Replace `WORK` with the full path to your job folder. Make it a private folder outside the project, the skill folder and any Git checkout: packets, answers and receipts hold source text and must not be committed. Use `python3` if `python` is not found.
 
 Set up the files first:
 
 - `steps.md` is the prompt you write for the agent.
 - `packet.md` is the reviewed input for a one-shot. Use its real path. This route works without installing Prefetch.
+- For many packets, give `--packets-dir` a folder that holds only the packets to send, such as `WORK/packets`. Every `*.md` in that folder is one paid agent. Keep `steps.md`, the brief and any wider packet (`NAME.wide.md`) out of it: one unit beside those three planned as four agents. The plan lists `packet_names` and `warnings`. Read both, and check the count equals the number of units, before you launch.
 - `JOB.json` is the workflow job file you write. Read [workflows](references/workflows.md) for its keys and for the `brief` and `check` commands.
 
 Plan for free:
@@ -87,7 +88,7 @@ python -I -B "${CLAUDE_SKILL_DIR}/scripts/workflow.py" run "WORK/JOB.json" --exe
 
 - Only `run_oneshot.py` takes `--plan`. Remove it to launch. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan, so its first run is paid.
 - Each launcher takes different flags. Get them from [commands](references/commands.md) before you launch.
-- A workflow can include an extra `context` file. Inspect it before sharing because multiple stages may send it to a model.
+- A workflow can include an extra `context` file. Check it for private data first: every stage sends it to a model.
 - Put the full path to Prefetch's `job_packet.py` in a workflow job's `prefetch` key. `workflow.py` does not search for it. Only `examples/prepare.py` does.
 - Show the model, count, tools and spending allowance. Check the chain's `dry` estimate against its approved cap. Tool workers have no total cap flag. Reserve one `--budget-usd` per worker and one for the probe. With `--skill`, also reserve one per folder for possible [discovery calls](references/skilled-agents.md#get-approval) outside the printed estimate. Use fresh, isolated folders because skill copies and project settings can be replaced.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.

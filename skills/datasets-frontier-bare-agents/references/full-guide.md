@@ -52,7 +52,7 @@ It gives three settings, **low**, **middle** and **upper**. Use middle only when
 - **Keep the chat that owns a running wave open**, and start waves from a terminal, not a hidden process. An orphaned wave's shells open windows.
 - **Stopping a chat's shell may not stop its launcher**, which can go on spending up to its cap. Before you say a wave has ended, check that no `run_oneshot.py`, `run_tool_worker.py`, `run_chain.py` or `workflow.py` of yours is left, and stop it by its process id.
 - **The user's guard hooks go with every doer.** The launcher prints how many.
-- **Check the approved account and billing method.** A configured API credential can take precedence over subscription access. After exit 11, stop and check remaining authority before retrying any unfinished work. `--key-file` and `--per-key` limit simultaneous workers by project, independently of billing.
+- **Agents spend the user's plan, on the login `CLAUDE_CONFIG_DIR` names**, or Claude Code's default login when it is unset. Put that login on the launch card. **Check the approved account and billing method.** A configured API credential can take precedence over subscription access. After exit 11, stop and check remaining authority before retrying any unfinished work. `--key-file` and `--per-key` limit simultaneous workers by project, independently of billing.
 - **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the last confirm call of the run's final checking pass has returned. The agents inside do not use it.
 
 Before you start any agents, fill in this launch card and show it to the user.
@@ -65,7 +65,7 @@ For N doers, reserve N worker budgets and one probe budget. With `--skill`, rese
 
 See [commands](commands.md) for every flag, output and exit code.
 
-1. **Pack.** Use [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) once per batch. `packet.py --for slice` gives each unit its code, callers and tests. `--for job` adds available docs and history. Use `--list-file` to prepare a packet per unit. Reuse suitable numbered packets and shared lookups. Give each doer a fresh, isolated copy of the files it needs. For jobs that need Git history, see [worktrees](commands.md#run-doers).
+1. **Pack.** Use [Prefetch](https://github.com/Achillesfeel/Datasets-Frontier-Prefetch) once per batch. `packet.py --for slice` gives each unit its code, callers and tests. `--for job` adds available docs and history. Cut the work into units that make sense alone. Use `--list-file` to prepare a packet per unit, and write the packets into a folder that holds nothing else: with `--packets-dir`, every `*.md` there is one paid agent, a brief or a wider packet (`NAME.wide.md`) included. Reuse suitable numbered packets. Compute any lookup many agents need once, by script. Give each doer a fresh, isolated copy of the files it needs. For jobs that need Git history, see [worktrees](commands.md#run-doers).
 2. **Write the prompt.** A bare agent cannot ask. Say what the material is, the steps, what a change must keep, and exactly what to hand back. Tell each worker to write one proposal file.
    End each reader packet by restating the task. Keep the packet small and set an answer length. A budget stop can leave a partial answer and still incur charges.
    For a doer, also name the files it must not touch, and when it must stop and report `BLOCKED` instead of guessing. It stops when a file it needs is missing, the task clashes with what it must not touch, or it cannot check success. Ask for a report that gives status (done, partial or `BLOCKED`), files changed, each check it ran with its last line of output, each decision it took and why, and what is left. Then you check its claims instead of trusting them.
@@ -82,13 +82,13 @@ For doers, add these prompt lines where they apply.
 - Give every long command a time limit.
 - On Windows use forward slashes.
 - Run only the tests that cover your change.
-- For a repository review, use read-only commands such as `git --no-optional-locks -C "PROJECT" status --short`. Respect ownership warnings and check any remote access is authorised.
+- For a repository review, use read-only commands such as `git --no-optional-locks -C "PROJECT" status --short`. Respect ownership warnings and check any remote access is authorised. Read GitHub only through `gh api` GET calls, `gh repo view`, `gh pr list` and `gh pr view`.
 
 Read page images with many short readers holding a few images each. A reader that sees "media removed" stops and reports rather than re-reading. Stop any reader that loops on it.
 
 While agents run, keep working: re-test the results that have landed, check the agents' claims by hand, prepare the next stage and give short status lines. An idle gap costs a re-read.
 
-A doer with `--tools Bash,Read,Write --skill "PREFETCH_SKILL"` can coordinate readers. Give the full skill path, the permitted `run_oneshot.py` command, the maximum batches and a time limit. It builds packets and collects a table of results. For a `needs_context` reply under `--contract`, follow the [receipt check](commands.md#use-the-contract) before using `packet.py --for slice --missing-from NAME.answer.md`. Plain feedback can guide a manually prepared packet. Allow at most one approved retry. Child launches spend outside the doer's budget. Include the doer, discovery, every probe and all reader batches in the approved total and state those limits in its brief.
+A doer with `--tools Bash,Read,Write --skill "PREFETCH_SKILL"` can coordinate readers. Give the full skill path, the permitted `run_oneshot.py` command, the maximum batches and a time limit. It builds packets and collects a table of results. For a `needs_context` reply under `--contract`, follow the [receipt check](commands.md#use-the-contract) before using `packet.py --for slice --missing-from NAME.answer.md`. Plain feedback can guide a manually prepared packet. Allow at most one approved retry. Child launches spend outside the doer's budget. Include the doer, discovery, every probe and all reader batches in the approved total and state those limits in its brief. Name in its brief the one launcher it may call, and tell it to do each step with one script: nothing in the launchers limits how many batches it starts.
 
 ## Which model for which job
 
@@ -138,7 +138,7 @@ Each row was measured once on a real job. Treat it as a starting point.
 
 - Use Opus and Fable to find bugs and Haiku or Sonnet to locate and fix them.
 - For synthesis that is mostly reading, prefer Sonnet.
-- Use medium or high effort for judgement. On the same eight extraction packets, Haiku at low effort took 30% less time and cost 60% less than medium. It matched 97% of quotes to the named line, against 98% at medium.
+- Use medium or high effort for judgement. For a Haiku one-shot that only extracts or lists, use low. On the same eight extraction packets, Haiku at low effort took 30% less time and cost 60% less than medium. It matched 97% of quotes to the named line, against 98% at medium.
 - Long autonomous work you hand off whole goes to a doer on Opus or Fable. Sonnet tends to stop at boundary choices and wait for direction, which runs up usage (seen in use, not measured).
 - Long work that needs continuity runs best as a normal interactive chat.
 

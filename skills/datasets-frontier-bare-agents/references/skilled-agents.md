@@ -20,11 +20,11 @@ Give a bare doer a skill when the skill's method matters to the job. Otherwise u
 |`--skills on`|Uses each job's `.claude/skills/` and hides nothing. Built-in skills stay listed.|
 |Neither|No skills or slash commands.|
 
-With `--skill`, the worker may invoke a named skill without prompting. The user’s limits still apply.
+Prefer `--skill`. With it, the worker may invoke a named skill without prompting. The user’s limits still apply.
 
 ## Isolate the job
 
-- Use a fresh, isolated folder per worker. Include only the files the job needs. Keep each folder separate from other workers and skill sources.
+- Copy the job into a fresh, isolated folder per worker, away from any repository you value. Include only the files the job needs. Keep each folder separate from other workers and skill sources.
 - Check the job’s `CLAUDE.md` and `.claude` content before launch. Skilled workers can load project settings and instructions inside the job. The launcher requests exclusion of parent memory files and parent `.claude/rules` folders.
 - Before discovery, `--skill` removes any existing `.claude/skills/<name>` in the worker folder and copies in the requested skill. It can also change `.claude/settings.json` before the first read, then disable other skills there. These changes can persist even if the launch fails. Use a new folder to avoid replacing existing work.
 
