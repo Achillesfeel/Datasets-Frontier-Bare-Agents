@@ -13,6 +13,7 @@ Flags, outputs and exit codes: references/commands.md
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -347,6 +348,43 @@ def answer_names(packets: list[Path], out_dir: Path | None = None) -> dict[Path,
     return names
 
 
+def identify(row: dict) -> None:
+    """Say which input and which answer file a receipt is about: packet_path is the packet's full path and answer_name
+    the answer's file name. Every row gets them, a failed or unstarted one included, so a checker can tell the last
+    attempt for one input from a row about another file of the same name."""
+    packet, answer = row.get("packet"), row.get("answer")
+    if isinstance(packet, str) and packet:
+        try:
+            row.setdefault("packet_path", str(Path(packet).resolve()))
+        except (OSError, RuntimeError):   # a link loop, or a drive that went away: the full path as typed still says which file
+            row.setdefault("packet_path", os.path.abspath(packet))
+    if isinstance(answer, str) and answer:
+        row.setdefault("answer_name", Path(answer).name)
+
+
+def packet_warnings(prompt_file: str | None, packets: list[Path]) -> list[str]:
+    """What in the packet list is probably not a packet. Nothing is left out: each of these is still sent."""
+    warnings = []
+    try:
+        prompt = Path(prompt_file).resolve() if prompt_file else None
+    except (OSError, RuntimeError):
+        prompt = None
+    names = {(p.parent, p.name.casefold()) for p in packets}
+    for p in packets:
+        low = p.name.casefold()
+        try:   # samefile: macOS keeps the case that was typed, so two spellings of one file do not compare equal
+            same = prompt is not None and (p.resolve() == prompt or p.samefile(prompt))
+        except (OSError, RuntimeError, ValueError):
+            same = False
+        if same:
+            warnings.append(f"{p.name} is the prompt file and would also be sent as a packet")
+        elif re.fullmatch(r"(brief|steps)([-_. ].*)?\.[^.]+", low):
+            warnings.append(f"{p.name} may be a brief or a prompt: check that it is meant to be a packet, because it would be sent as one")
+        elif low.endswith(".wide.md") and (p.parent, low[:-len(".wide.md")] + ".md") in names:
+            warnings.append(f"{p.name} is the wider packet of {p.name[:-len('.wide.md')]}.md: both would be sent, as two agents")
+    return warnings
+
+
 def probe(cmd: list[str], env: dict, timeout: int) -> dict:
     pcmd = list(cmd)
     if "--max-budget-usd" in pcmd:
@@ -406,7 +444,9 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         prompt = build_prompt(steps, body, contract)
     except OSError as exc:
         return row | {"error": f"cannot read the packet: {exc}", "cost_usd": 0, "cost_known": True}
-    row["prompt_bytes"] = len(prompt.encode("utf-8"))
+    sent = prompt.encode("utf-8")
+    row["prompt_bytes"] = len(sent)
+    row["prompt_sha256"] = hashlib.sha256(sent).hexdigest()   # Prefetch checks that this is the prompt its job would send
     if row["prompt_bytes"] > CANNOT_FIT_BYTES:
         return row | {"cost_usd": 0, "cost_known": True, "error": cannot_fit(row["prompt_bytes"])}
     start = time.time()
@@ -446,7 +486,9 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
                     if wait_s is None or os.name != "nt":
                         raise
                     time.sleep(wait_s)
-            row["answer_bytes"] = len(text.encode("utf-8"))
+            written = text.encode("utf-8")   # the file was written as UTF-8 with its line ends kept, so these are its bytes
+            row["answer_bytes"] = len(written)
+            row["answer_sha256"] = hashlib.sha256(written).hexdigest()
         except OSError as exc:   # the agent is already paid for: keep its row
             write_error = f"cannot write the answer {out}: {exc}" + (f"; the text received is kept in {part}" if whole else "")
         finally:   # also on Ctrl+C. A whole answer that could not be moved is paid for: only a half-written one goes
@@ -489,6 +531,8 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         errors = check_contract(obj, body, warnings)
         row["contract"] = {"ok": not errors, "errors": errors, "warnings": warnings,
                            "status": obj["status"] if not errors else None}
+        if not errors:   # a reader can answer `complete` and still say what it was not shown
+            row["contract"]["missing_context"] = len(obj["missing_context"])
         found = recover_contract(text, body) if obj is None else None
         if found:   # never repaired silently: kept beside the answer, and accepted only with --accept-embedded-json
             saved = recovered_path(out)
@@ -616,7 +660,8 @@ def show_plan(a, steps, packets, ceiling, jobs):
     over = [p.name for p, size in zip(packets, sizes) if size > CANNOT_FIT_BYTES]
     print(json.dumps({"model": a.model, "packets": len(packets), "jobs": jobs, "probe_usd": bare.ONESHOT_PROBE_USD,
                       "ceiling_usd": round(ceiling, 10), "prompt_bytes": sum(sizes), "too_large": over,
-                      "confirm_count": len(packets) if len(packets) > CONFIRM_ABOVE else None}))
+                      "confirm_count": len(packets) if len(packets) > CONFIRM_ABOVE else None,
+                      "packet_names": [p.name for p in packets], "warnings": packet_warnings(getattr(a, "prompt_file", None), packets)}))
     return 10 if over else 0
 
 
@@ -656,6 +701,11 @@ def summarise(a, rows, total, say):
     if a.contract:
         counts = {s: sum(r.get("contract", {}).get("status") == s for r in rows) for s in STATUSES}
         say("contract statuses " + json.dumps(counts))
+        gaps = [Path(str(r.get("packet", ""))).name for r in rows
+                if r.get("contract", {}).get("status") == "complete" and r["contract"].get("missing_context")]
+        if gaps:
+            say(f"{len(gaps)} complete answer(s) also list missing_context ({', '.join(gaps[:4])}{'...' if len(gaps) > 4 else ''}): "
+                "read what each was not shown before you rely on it. A reader cannot rule out what its packet left out")
         held = sum(1 for r in rows if not r["ok"] and r.get("contract", {}).get("recoverable"))
         if held:
             say(f"{held} failed answer(s) hold one valid contract object inside prose, saved as NAME.recovered.json: "
@@ -676,6 +726,8 @@ def launch(a, packets, steps, jobs, ceiling):
     except OSError as exc:
         print(f"run_oneshot: cannot read a packet: {exc}", file=sys.stderr)
         return 2
+    for warning in packet_warnings(getattr(a, "prompt_file", None), packets):   # said, never acted on: the same packets are sent
+        print(f"run_oneshot: WARNING {warning}", file=sys.stderr, flush=True)
     if big:
         print(f"run_oneshot: {len(big)} packet(s) are over {WARN_BYTES / 1e6:.1f} MB ({', '.join(big[:4])}{'...' if len(big) > 4 else ''}): "
               "source code this size fits, but notes, tables and logs may be refused as too long; halve those if they are", file=sys.stderr, flush=True)
@@ -734,6 +786,7 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
 
     def record(row: dict) -> None:   # call with the lock held
         row["run_id"] = run_id
+        identify(row)
         rows.append(row)
         try:
             torn = False   # a line an earlier write left without its end (the disk filled) would swallow this row
@@ -753,11 +806,19 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
         out = out_dir / names[packet]
         limited = stop.is_set()
         problem = "usage limit" if limited else ""
+        aside = None
         try:   # an earlier run's files must not pass for this run's answer
             for old in (out, recovered_path(out)):
                 if not limited and old.resolve() not in inputs:   # never delete a packet of this run, or the answer of a packet not started
                     try:
-                        old.unlink(missing_ok=True)
+                        if old is out and out.is_file() and not out.is_symlink():
+                            # Set aside, not deleted: it was paid for, and this attempt may fail. The .part name keeps it
+                            # from being sent as a packet or read as this run's answer.
+                            kept = part_path(out)
+                            os.replace(out, kept)
+                            aside = kept
+                        else:
+                            old.unlink(missing_ok=True)
                     except OSError:
                         if old.is_dir() and not old.is_symlink():   # macOS says only "Operation not permitted"
                             raise OSError(f"a directory is in the way at {old}") from None
@@ -765,6 +826,11 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
         except (OSError, RuntimeError) as exc:   # RuntimeError: resolve() on a link loop, up to Python 3.12
             problem += ("; " if problem else "") + f"cannot clear the earlier answer: {exc}"
         if problem:   # still one row, so "rerun the rows with ok false" needs no hand work
+            if aside is not None:   # nothing was sent, so the earlier answer goes back where it was
+                try:
+                    os.replace(aside, out)
+                except OSError:
+                    problem += f"; the earlier answer is kept in {aside}"
             row = {"packet": str(packet), "answer": str(out), "ok": False, **receipt({}, []),
                    "error": f"not started: {problem}", "cost_usd": 0, "cost_known": True}
             with lock:
@@ -779,6 +845,14 @@ def run_batch(a, packets, steps, jobs, ceiling, out_dir, executable):
         except Exception as exc:   # one failed packet must not cancel the others
             row = {"packet": str(packet), "answer": str(out_dir / names[packet]), "ok": False, **receipt({}, []),
                    "error": f"{type(exc).__name__}: {exc}"}
+        if aside is not None:
+            if row.get("ok"):   # replaced by this run's answer
+                try:
+                    aside.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            else:   # this attempt gave no answer to rely on: say where the earlier paid one is
+                row["earlier_answer"] = str(aside)
         if row.get("limit_hit"):
             stop.set()
         with lock:

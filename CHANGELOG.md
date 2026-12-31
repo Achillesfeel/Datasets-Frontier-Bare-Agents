@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.8.13
+
+- `run_oneshot.py` records what each receipt is about: `packet_path`, `answer_name`, `prompt_sha256` and, when the answer was written, `answer_sha256`. Prefetch 1.15.0 already checked these fields, but no release wrote them, so its checks fell back to the answer's name and an answer edited after its run passed. Earlier receipts stay readable. **Behaviour to know:** with these fields, Prefetch's `questions.py check` refuses a job folder that was moved or copied after its run, because the receipt names the folder the run used. Run `check` before moving a job folder.
+- `run_oneshot.py --plan` lists `packet_names` and `warnings`. It warns when the prompt file, a brief or a wider packet (`NAME.wide.md`) is among the packets: one unit beside those three planned as four paid agents. A launch prints the same warnings. Nothing is left out or refused.
+- `run_chain.py` starts its launcher with `-B`, so a chain run no longer writes `__pycache__` into the skill folder. One test's `--help` runs did the same and now pass `-B` too.
+- The guides carry again what the 2.8.11 rewrite dropped: workers spend on the login `CLAUDE_CONFIG_DIR` names, do not use Haiku to draft a check and an unset `check_model` falls back to `model`, check a `context` packet for private data, name the one launcher an orchestrator may call, keep worker folders away from any repository, and commit a worktree's changes on a named branch before it goes.
+- The guides say to keep the job folder private and outside any Git checkout, to give `--packets-dir` a folder that holds only packets, and that a batch whose adoption was interrupted is paid again.
+- With `--contract`, a row records how many `missing_context` entries its answer lists, and the summary says how many `complete` answers have one. In one job of 13 readers, two answered `complete` and were wrong only because their packets left out the test file.
+- The command guide says that one prompt file serves the whole batch, and that a launch never skips a packet that already has an answer.
+- A rerun into the same `--out-dir` no longer deletes the earlier answer before it starts. The answer is set aside under a `.part` name, replaced by a good new one, and kept and named as `earlier_answer` in the row when the new attempt fails.
+- New guide, [the complete loop](skills/datasets-frontier-bare-agents/references/complete-loop.md): a chain repeated over a held Prefetch lane, with only the last tier's result read by the conductor. `examples/loop/stand_in.py` rehearses it without a model. The guide adds a drift check, where an adversarial reviewer holds the original goal and is proved on planted cheats, and an adoption gate, where an independent reviewer passes or blocks each edit before anything is applied. Each has a prompt file under `examples/loop/` and was tried once. A test now pins the key lesson lines of the skill page and guides, so a rewrite that drops one fails.
+- The example job maker also pairs 2.8.13 with Prefetch 1.15.4.
+
 ## 2.8.12
 
 - Correct the one-shot timeout help, distinguish unknown worker and probe costs, and explain inferred recovery and failures retained across chain retries. Recognise the Prefetch 1.15.3 installation alongside earlier pairs.

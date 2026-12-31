@@ -2,7 +2,7 @@
 
 - Run Bare Agents commands from its skill folder. In the checkout, use `skills/datasets-frontier-bare-agents`. In an installation, use `skills/datasets-frontier-bare-agents` inside the plugin.
 - Use `python` on Windows. Use `python3` on Linux or macOS if `python` is unavailable.
-- Replace `WORK` with the full path to a fresh job folder outside the project and skill folders.
+- Replace `WORK` with the full path to a fresh job folder outside the project and skill folders. Keep it private and outside any Git checkout: packets, answers and receipts hold source text.
 - Replace `PROJECT` with the full project path. Quote paths that contain spaces.
 - Treat models, amounts and widths below as examples.
 
@@ -29,6 +29,7 @@ python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packet "WORK
 ```
 
 - The plan writes nothing. It prints the model, packet count, jobs, prompt bytes, oversize packets, ceiling and any count to confirm.
+- From 2.8.13 the plan also prints `packet_names` and `warnings`. A warning names a packet that is the prompt file, may be a brief (`brief*` or `steps*`), or is the wider packet (`NAME.wide.md`) of another packet in the same folder. A warning leaves nothing out: move the file, or the launch sends it and pays for it. A launch prints the same warnings on standard error.
 - The ceiling is packets times `--budget-usd`, plus US$0.05 for the probe.
 - Exit 0 means the inputs fit the checks. It does not predict a good answer.
 - Exit 10 means at least one packet is too large. Split it.
@@ -103,8 +104,8 @@ python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packets-dir 
 
 This cap fits up to three packets.
 
-- `--prompt-file`, `--model` and `--budget-usd` are required.
-- Choose `--packet FILE`, which you can repeat, or `--packets-dir`. `--glob` defaults to `*.md`.
+- `--prompt-file`, `--model` and `--budget-usd` are required. One prompt file serves the whole batch: there is no per-packet question. When each packet needs its own question, either run one launch per question with `--packet`, or send copies of the packets with the question added and keep the originals. A Prefetch `job_packet.py` packet that you edit no longer matches `packet_sha256` in its `manifest.json`, so check answers against the original.
+- Choose `--packet FILE`, which you can repeat, or `--packets-dir`. `--glob` defaults to `*.md`. Every file the glob matches in that folder is sent as one paid agent each, the prompt file, a brief and a wider packet included. Only an earlier run's answers and logs are left out. Keep the packets in a folder of their own.
 - `--effort` is optional.
 - `--jobs` takes 1 to 16 and is required for more than one packet.
 - With more than 10 packets, add `--confirm-count N`. N is the full packet count: 14 for 14 packets. A plan does not need it.
@@ -119,6 +120,7 @@ This cap fits up to three packets.
 
 - `--contract` requires one JSON object with `status`, `answer`, `evidence`, `proposed_edits`, `missing_context` and `uncertainties`.
 - Valid statuses are `complete`, `needs_context` and `cannot_answer`. All three can exit 0.
+- A `complete` answer can still list `missing_context`. Read it before you rely on the answer: a reader cannot rule out what its packet left out, so "not covered" or "not used" means only "not in this packet". From 2.8.13 the row records the count as `contract.missing_context`, and the summary says how many complete answers have one.
 - A cited file missing from the packet raises a warning, not a failure.
 - When the latest matching `results.jsonl` receipt shows a successful run and an accepted `needs_context` contract, keep `NAME.answer.md` in its run folder. Build one wider packet with Prefetch's `packet.py --for slice --missing-from NAME.answer.md` and the same `--root` and `--brief`. Once it builds successfully, give the new packet to a fresh agent. Do not start a third pass.
 - Contract mode rejects duplicate keys, non-finite numbers, excessive nesting and prose outside a single JSON object. One complete JSON code fence is accepted with a warning.
@@ -129,7 +131,7 @@ This cap fits up to three packets.
 ### Read the receipts
 
 - The probe must load at most 3,000 tokens. Its usage goes to `probes.jsonl`.
-- `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error.
+- `results.jsonl` gains one row per attempted packet, with tokens, cost, seconds, stop reason, contract result and any error. From 2.8.13 each row also says what it is about: `packet_path`, `answer_name`, `prompt_sha256` and, when the answer was written, `answer_sha256` beside `answer_bytes`. Prefetch uses them to refuse an answer that was changed after its run.
 - After a usage limit, each packet that never started gets a row with `"ok": false` and the error `not started: usage limit`. Check other failed rows for recoverable answers. Retry only unfinished work within the remaining approval.
 - The answer for `batch-0001.md` goes to `batch-0001.answer.md`. Duplicate names gain a folder name or number.
 - A failed row can still have a partial answer file. Check `"ok": true` first. When a finished answer cannot be moved into place, the row names the `.part` file that holds it. If the error starts with `cannot write the answer`, rename that file to use it, and check a `--contract` answer yourself first. After any other error the text may be cut off.
@@ -137,7 +139,7 @@ This cap fits up to three packets.
 - A timeout, Ctrl+C or launcher exit stops each agent's whole process tree, the probe included. After Ctrl+C no further packet is sent.
 - The launcher warns above 1.3 MB and does not send a prompt above 2.4 MB.
 - Measured: Haiku found 99 of 100 planted markers in packs from 0.5 to 2.3 MB of code, in 12 to 30 seconds each. Twelve of sixteen 2 MB packs of run notes were refused as too long (about 1.1 to 1.27 million tokens). Split in two, about 0.5 to 0.64 million tokens each, all 24 were read.
-- Both JSONL files append. Use a fresh `--out-dir` per launch. For grouped questions use one launch per job. The 2.8.11 and 2.8.12 one-shot receipt format identifies answer names without digests. Prefetch requires a successful last attempt and exactly one matching success on this route. Keep completed work and use a new job for any approved retry. See [check and retry](#check-and-retry).
+- Both JSONL files append. Use a fresh `--out-dir` per launch. For grouped questions use one launch per job. Receipts from 2.8.12 and earlier identify answers by name, without digests. For those, Prefetch requires a successful last attempt and exactly one matching success, and says that it matched by name only. Receipts from 2.8.13 carry the digests, and Prefetch checks them. Keep completed work and use a new job for any approved retry. See [check and retry](#check-and-retry).
 
 ## Run doers
 
@@ -147,7 +149,7 @@ For jobs that need Git history, separate worktrees of one isolated clone can sha
 
 Record the base, diffs, untracked work and receipts. Check ignored files for work or evidence worth keeping. Verify that you can recover what you’re keeping before cleanup. Get specific permission for publishing or removing anything.
 
-A commit on a detached HEAD can become difficult to find after the worktree goes. Even a named branch may exist only in the temporary clone. Before removing that clone, verify that the commits you want to keep are reachable in the repository you’re keeping.
+Before a worktree goes, commit its changes on a named branch, with a different name for each folder: `git -C "FOLDER" switch -c wave/NAME`, then add and commit the changed files. Copy its `result.json` and `stderr.txt` to a folder of its own under `WORK`. `git worktree remove --force` also drops the folder's own `.claude/` and any uncommitted change. A commit left on a detached HEAD can become difficult to find after the worktree goes. Even a named branch may exist only in the temporary clone. Before removing that clone, verify that the commits you want to keep are reachable in the repository you’re keeping.
 
 The next command starts Claude immediately. For this example, allow US$1.20 for one worker and one probe at US$0.60 each. Use it only within approval.
 
@@ -288,7 +290,7 @@ python -I -B scripts/questions.py pack "WORK/packets/wide" "WORK/second" --retry
 | 12 | The probe failed or loaded too much | Fix the login or find the extra context |
 | 129 or 143 | A hang-up or stop signal ended a doer launch on Linux or macOS | Check rows, then run unfinished folders |
 
-- No launcher here has `--resume`. List unfinished packets or folders yourself. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
+- No launcher here has `--resume`. List unfinished packets or folders yourself. A one-shot launch never skips a packet that already has an answer: in the same `--out-dir` it pays again. From 2.8.13 the earlier answer is set aside under a `.part` name while the new attempt runs. A good new answer replaces it. A failed attempt leaves it there, and the row names it as `earlier_answer`. After a pilot, launch only the packets that are left, with `--packet` or from a folder that holds only those, into a fresh `--out-dir`. For `workflow.py`, set a fresh `output` and use `--reuse PRIOR_OUTPUT` instead. See [Resume after a stop](workflows.md#resume-after-a-stop).
 - Inspect a failed doer's partial edits before you rerun it. Prefer a fresh copy.
 - Allow for another probe and any `--skill` discovery before each authorised retry.
 - `calibrate.py` exits 0, or 2 for a bad option.

@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
@@ -1861,3 +1862,110 @@ def test_two_answering_models_with_no_swap_event_are_still_caught(tmp_path, monk
 def test_a_run_on_one_model_is_ok_and_carries_no_swap(tmp_path, monkeypatch):
     row, _ = _oneshot_row(tmp_path, monkeypatch, [_said("claude-opus-5-6"), RESULT_OK])
     assert row["ok"] is True and "model_swap" not in row and "error" not in row
+
+
+# Prefetch's questions.py check and packet.py --missing-from read these four fields. No launcher wrote them before 2.8.13,
+# so both fell back to matching an answer by its name, and an answer edited after its run passed.
+@pytest.mark.usefixtures("claude_on_path")
+def test_each_receipt_says_which_input_prompt_and_answer_it_is_about(tmp_path, monkeypatch):
+    packets = tmp_path / "in"
+    packets.mkdir()
+    (packets / "a.md").write_bytes("\ufeffthe packet\r\nline two\r\n".encode("utf-8"))   # a byte order mark and CRLF, as Windows saves
+    (packets / "b.md").write_text("this one times out", encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+
+    def agent(cmd, **kw):
+        if "times out" in kw["input"]:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, stream(said_answer("the answer\nline two"), RESULT), "")
+    monkeypatch.setattr(ro.bare, "run_tree", agent)
+    out = tmp_path / "out"
+    assert run(tmp_path, "--packets-dir", str(packets), "--out-dir", str(out), "--jobs", "1") == 10
+    rows = {Path(r["packet"]).name: r for r in map(json.loads, (out / "results.jsonl").read_text(encoding="utf-8").splitlines())}
+    sent = rows["a.md"]
+    assert sent["ok"] is True and Path(sent["packet_path"]).is_absolute()
+    assert Path(sent["packet_path"]) == (packets / "a.md").resolve() and sent["answer_name"] == "a.answer.md"
+    # The prompt as Prefetch rebuilds it: the steps with trailing space off, two line feeds, the packet as read.
+    assert sent["prompt_sha256"] == hashlib.sha256("Summarise.\n\nthe packet\nline two\n".encode("utf-8")).hexdigest()
+    answer = (out / "a.answer.md").read_bytes()
+    assert (sent["answer_sha256"], sent["answer_bytes"]) == (hashlib.sha256(answer).hexdigest(), len(answer))
+    failed = rows["b.md"]                           # a row with no answer still says which input and prompt it was about
+    assert failed["ok"] is False and Path(failed["packet_path"]) == (packets / "b.md").resolve()
+    assert failed["answer_name"] == "b.answer.md" and "answer_sha256" not in failed
+    assert failed["prompt_sha256"] == hashlib.sha256(b"Summarise.\n\nthis one times out").hexdigest()
+
+
+# One unit was planned as four agents: the prompt file, the brief and the wider packet sat beside the packet.
+@pytest.mark.usefixtures("claude_on_path")
+def test_plan_names_every_packet_and_warns_about_files_that_are_not_packets(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ro, "probe", lambda *a: pytest.fail("paid probe"))
+    for name in ("brief.md", "unit-a.md", "unit-a.wide.md", "lonely.wide.md"):
+        (tmp_path / name).write_text("text", encoding="utf-8")
+    assert ro.packet_warnings(None, [tmp_path / "x" / "a.wide.md", tmp_path / "y" / "a.md"]) == []   # another folder's a.md is not its narrow packet
+    assert run(tmp_path, "--packets-dir", str(tmp_path), "--jobs", "2", "--plan") == 0
+    plan = json.loads(capsys.readouterr().out)
+    # Nothing is left out: the warning is advice, and the count and the ceiling still cover every file.
+    assert plan["packets"] == 5 and plan["packet_names"] == ["brief.md", "lonely.wide.md", "steps.md", "unit-a.md", "unit-a.wide.md"]
+    assert plan["ceiling_usd"] == pytest.approx(0.55)
+    warned = {w.split()[0] for w in plan["warnings"]}
+    assert warned == {"brief.md", "steps.md", "unit-a.wide.md"}, plan["warnings"]   # a wide packet with no narrow one beside it is a packet
+    assert any("prompt file" in w for w in plan["warnings"])
+
+    tidy = tmp_path / "packets"
+    tidy.mkdir()
+    (tidy / "unit-a.md").write_text("text", encoding="utf-8")
+    assert run(tmp_path, "--packets-dir", str(tidy), "--plan") == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["packet_names"] == ["unit-a.md"] and plan["warnings"] == []
+
+
+@pytest.mark.usefixtures("claude_on_path")
+def test_a_launch_says_the_same_warnings_and_still_sends_every_packet(tmp_path, monkeypatch, capsys):
+    (tmp_path / "unit-a.md").write_text("text", encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    sent = []
+    monkeypatch.setattr(ro.bare, "run_tree", lambda cmd, **kw: sent.append(kw["input"]) or subprocess.CompletedProcess(
+        cmd, 0, stream(said_answer("ok"), RESULT), ""))
+    assert run(tmp_path, "--packets-dir", str(tmp_path), "--jobs", "1") == 0
+    assert len(sent) == 2 and "WARNING steps.md is the prompt file" in capsys.readouterr().err
+
+
+# 13 readers answered `complete`; two were wrong because their packets left out the test file, and said so in
+# missing_context. The summary showed only the status counts, so nothing surfaced it.
+@pytest.mark.usefixtures("claude_on_path")
+def test_summary_counts_complete_answers_that_list_missing_context(tmp_path, monkeypatch, capsys):
+    for name in ("gap.md", "whole.md"):
+        (tmp_path / "in").mkdir(exist_ok=True)
+        (tmp_path / "in" / name).write_text(name, encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    lacks = [{"symbol_or_range": "tests/test_x.py", "reason": "not in the packet"}]
+
+    def agent(cmd, **kw):
+        reply = good(missing_context=lacks if "gap.md" in kw["input"] else [])
+        return subprocess.CompletedProcess(cmd, 0, stream(said_answer(json.dumps(reply)), RESULT), "")
+    monkeypatch.setattr(ro.bare, "run_tree", agent)
+    assert run(tmp_path, "--packets-dir", str(tmp_path / "in"), "--out-dir", str(tmp_path / "out"), "--jobs", "1", "--contract") == 0
+    rows = {Path(r["packet"]).name: r for r in map(json.loads, (tmp_path / "out" / "results.jsonl").read_text(encoding="utf-8").splitlines())}
+    assert (rows["gap.md"]["contract"]["missing_context"], rows["whole.md"]["contract"]["missing_context"]) == (1, 0)
+    said = capsys.readouterr().err
+    assert "1 complete answer(s) also list missing_context (gap.md)" in said
+
+
+# A rerun into the same --out-dir deleted the earlier answer before it started. When the new attempt then failed,
+# the only copy of a paid answer was gone.
+def test_a_failed_rerun_keeps_the_earlier_answer_and_a_good_one_replaces_it(tmp_path, monkeypatch):
+    argv, out, packets = batch(tmp_path, monkeypatch)
+    assert ro.main(argv) == 0
+    answer = out / "p0.answer.md"
+    first = answer.read_bytes()
+    monkeypatch.setattr(ro.bare, "run_tree", lambda cmd, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, kw["timeout"])))
+    assert ro.main(argv) == 10
+    row = rows_of(out)[-1]
+    assert row["ok"] is False and not answer.exists()                      # a failed attempt never passes for an answer
+    kept = Path(row["earlier_answer"])
+    assert kept.parent == out and ro.PART.fullmatch(kept.name) and kept.read_bytes() == first
+
+    reply_with(monkeypatch, GOOD)
+    assert ro.main(argv) == 0
+    assert rows_of(out)[-1]["ok"] is True and "earlier_answer" not in rows_of(out)[-1] and answer.is_file()
+    assert [p.name for p in out.iterdir() if ro.PART.fullmatch(p.name)] == [kept.name]   # the good run set nothing new aside

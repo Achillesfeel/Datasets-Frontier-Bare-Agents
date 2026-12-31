@@ -2399,3 +2399,59 @@ def test_put_itself_keeps_the_earlier_file_whatever_dump_escapes(tmp_path):
 
     assert p.read_bytes() == b"good"
     assert [x.name for x in tmp_path.iterdir()] == ["steps.md"]
+
+
+# The launcher was started without -B, so each chain run left scripts/__pycache__ in the skill folder: an installed
+# plugin or a public checkout. -I and a parent started with -B do not carry over to a child process.
+HELPED_STUB = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent))\nimport helper  # noqa: E402,F401\n" + STUB
+
+
+def test_a_chain_run_leaves_no_bytecode_beside_its_launcher(tmp_path, monkeypatch):
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)   # as in a user's own shell
+    skill = tmp_path / "skill"
+    skill.mkdir()
+    (skill / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")   # stands for bare.py beside run_oneshot.py
+    (skill / "stub.py").write_text(HELPED_STUB, encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.md").write_text("old line\nother line\n", encoding="utf-8")
+    (tmp_path / "RULES.md").write_text("R1: be new\n", encoding="utf-8")
+    tier = {"model": "m", "jobs": 1, "budget_usd": 0.1}
+    config = tmp_path / "chain.json"
+    config.write_text(json.dumps({"source_root": "src", "rules_file": "RULES.md", "workflows": [{"name": "A", "files": ["a.md"]}],
+                                  "tiers": {k: tier for k in ("readers", "writers", "reviewers", "deciders")}}), encoding="utf-8")
+    assert run_chain.main(["run", str(config), "--launcher", str(skill / "stub.py"), "--over-cap-ok"]) == 0
+    assert (tmp_path / "chain-out" / "final" / "SUMMARY.md").is_file()            # the launcher really ran, four times
+    assert sorted(p.name for p in skill.iterdir()) == ["helper.py", "stub.py"]
+
+
+def test_every_python_the_skill_starts_is_told_to_write_no_bytecode():
+    """Each [sys.executable, ...] in the scripts and examples carries -B. A `-c` one-liner imports nothing of the skill's."""
+    plugin = SCRIPTS.parents[2]
+    found = []
+    for path in sorted([*SCRIPTS.glob("*.py"), *(SCRIPTS.parent / "examples").glob("*.py"), *(plugin / "benchmarks").glob("*.py")]):
+        text = path.read_text(encoding="utf-8")
+        starts = list(re.finditer(r"\[\s*sys\.executable\s*,([^\]]{0,120})", text))
+        # Every use of the interpreter is such a list, so none can start a child some other way and escape this test.
+        assert len(starts) == text.count("sys.executable"), f"{path.name}: sys.executable is used outside a [sys.executable, ...] list"
+        for start in starts:
+            found.append(path.name)
+            assert '"-B"' in start[1] or '"-c"' in start[1], f"{path.name}: {start[0][:80]}"
+    assert len(found) >= 5, found
+
+
+def test_the_stand_in_launcher_rehearses_a_whole_chain_without_a_model(tmp_path):
+    stand_in = SCRIPTS.parent / "examples/loop/stand_in.py"
+    (tmp_path / "src").mkdir()
+    for name in ("a.md", "b.md"):
+        (tmp_path / "src" / name).write_text(f"# {name}\n\nThis line of {name} has more than eight plain words in it.\nA second line that is long enough to be edited once.\n", encoding="utf-8")
+    (tmp_path / "RULES.md").write_text("R1: be plain\n", encoding="utf-8")
+    tier = {"model": "m", "jobs": 2, "budget_usd": 0.01}
+    config = tmp_path / "chain.json"
+    config.write_text(json.dumps({"source_root": "src", "rules_file": "RULES.md", "workflows": [{"name": "A", "slices": [["a.md"], ["b.md"]]}],
+                                  "tiers": {"readers": {**tier, "lenses": 2}, "writers": tier, "reviewers": {**tier, "lenses": 2}, "deciders": tier}}),
+                      encoding="utf-8")
+    assert run_chain.main(["run", str(config), "--launcher", str(stand_in), "--launcher-overhead-usd", "0", "--cap-usd", "1"]) == 0
+    summary = (tmp_path / "chain-out" / "final" / "SUMMARY.md").read_text(encoding="utf-8")
+    assert "picks: 4 handed back, 4 confirmed on their line" in summary and "edits that fit their file 2" in summary
+    assert "9/9 answered" in summary                     # 4 readers, 2 writers, 2 reviewers and 1 decider
+    assert (tmp_path / "src" / "a.md").read_text(encoding="utf-8").startswith("# a.md")   # nothing is applied

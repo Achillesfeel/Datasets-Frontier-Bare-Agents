@@ -1834,7 +1834,7 @@ def test_a_pulse_too_long_to_wait_for_is_accepted(monkeypatch, capsys, tmp_path,
 def test_starts_under_isolated_python():
     # -I leaves the script's own folder off sys.path, so the launcher has to add it before importing bare.
     script = SCRIPTS / "run_tool_worker.py"
-    proc = subprocess.run([sys.executable, "-I", str(script), "--help"], capture_output=True, text=True, timeout=60)
+    proc = subprocess.run([sys.executable, "-I", "-B", str(script), "--help"], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
 
 

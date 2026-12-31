@@ -50,9 +50,9 @@ local paths.
 `prepare.py` looks for Prefetch's `job_packet.py` in this order.
 
 1. An explicit `--prefetch PATH/TO/job_packet.py` overrides discovery. If that file is missing, preparation stops.
-2. An installed `datasets-frontier-bare-agents/2.8.12` looks for
-   `datasets-frontier-prefetch/1.15.3` under the same marketplace folder.
-   The current helper also recognises the layout names for 2.8.11 with 1.15.2, 2.8.10 with 1.15.1, 2.8.9 with 1.15.0 and 2.8.7 with 1.13.2. Older standalone helpers may need an explicit `--prefetch` path.
+2. An installed `datasets-frontier-bare-agents/2.8.13` looks for
+   `datasets-frontier-prefetch/1.15.4` under the same marketplace folder.
+   The current helper also recognises the layout names for 2.8.12 with 1.15.3, 2.8.11 with 1.15.2, 2.8.10 with 1.15.1, 2.8.9 with 1.15.0 and 2.8.7 with 1.13.2. Older standalone helpers may need an explicit `--prefetch` path.
 3. In a combined checkout, `plugins/bare-agents` prefers `plugins/prefetch`.
    Other layouts keep the original sibling search order of `Datasets-Frontier-Prefetch`,
    `datasets-frontier-prefetch`, then `prefetch`.

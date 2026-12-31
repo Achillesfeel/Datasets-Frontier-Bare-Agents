@@ -98,10 +98,10 @@ Before running a job, confirm approval covers the account, data, tools and spend
 
 ## One reader, no Prefetch checkout
 
-If you already have a text packet, the one-shot launcher can plan a single reader. From this repository root, use the supplied brief for a fictional notice as a small example. This command only prints a plan.
+If you already have a text packet, the one-shot launcher can plan a single reader. From this repository root, use the supplied brief for a fictional notice as a small example. This command only prints a plan. The plan warns that `brief.md` looks like a brief: here it is the packet on purpose. `--out-dir` names a folder beside the checkout, because a launch without it writes `answers` beside the packet, inside this repository.
 
 ```sh
-python -I -B skills/datasets-frontier-bare-agents/scripts/run_oneshot.py --prompt-file skills/datasets-frontier-bare-agents/examples/notice/request.txt --packet skills/datasets-frontier-bare-agents/examples/notice/src/brief.md --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
+python -I -B skills/datasets-frontier-bare-agents/scripts/run_oneshot.py --prompt-file skills/datasets-frontier-bare-agents/examples/notice/request.txt --packet skills/datasets-frontier-bare-agents/examples/notice/src/brief.md --out-dir ../oneshot-answers --model sonnet --budget-usd 0.70 --cap-usd 0.75 --plan
 ```
 
 In a separate six-job experiment, review produced 22 correct results in 36 attempts. The adversarial route produced 18 correct results, two wrong ones and 16 stops. If a wrong result is costly, keep the stopped jobs in view. [Compare the scoring rules](docs/HISTORY.md).
@@ -117,4 +117,4 @@ python -m pytest -q -rs tests
 
 There is one test file for each script, and one each for shared rules, worker limits, the examples, the benchmark and the links in the guides. They work offline and call no model. `-rs` lists each skipped test and why, such as a check that needs Linux.
 
-**2.8.12** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Full guide](skills/datasets-frontier-bare-agents/references/full-guide.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)
+**2.8.13** · [Skill](skills/datasets-frontier-bare-agents/SKILL.md) · [Full guide](skills/datasets-frontier-bare-agents/references/full-guide.md) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)
