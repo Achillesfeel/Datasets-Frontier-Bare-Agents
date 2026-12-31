@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Bare Agents is retired. It is part of [Frontier Loadout](https://github.com/Achillesfeel/Datasets-Frontier-Agent-Workflows) now.** Sending cheap agents is now `one-shot`, `tracers`, `escalate`, `pipeline` and `builder` there. The tests and results from here are in [its evidence](https://github.com/Achillesfeel/Datasets-Frontier-Agent-Workflows/blob/main/research/EVIDENCE.md). This repository stays as the record and gets no more changes.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.png">
   <img src=".github/assets/banner-light.png" alt="Datasets Frontier Bare Agents" width="100%">
