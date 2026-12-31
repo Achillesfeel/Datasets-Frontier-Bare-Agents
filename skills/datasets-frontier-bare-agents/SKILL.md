@@ -70,7 +70,7 @@ Set up the files first:
 
 - `steps.md` is the prompt you write for the agent.
 - `packet.md` is the reviewed input for a one-shot. Use its real path. This route works without installing Prefetch.
-- For many packets, give `--packets-dir` a folder that holds only the packets to send, such as `WORK/packets`. Every `*.md` in that folder is one paid agent. Keep `steps.md`, the brief and any wider packet (`NAME.wide.md`) out of it: one unit beside those three planned as four agents. The plan lists `packet_names` and `warnings`. Read both, and check the count equals the number of units, before you launch.
+- For many packets, give `--packets-dir` a folder that holds only the packets to send, such as `WORK/packets`. Every `*.md` in that folder is one paid agent, except an earlier run's answers. Keep `steps.md`, the brief and any wider packet (`NAME.wide.md`) out of it: one unit beside those three planned as four agents. The plan lists `packet_names` and `warnings`. Read both, and check the count equals the number of units, before you launch.
 - `JOB.json` is the workflow job file you write. Read [workflows](references/workflows.md) for its keys and for the `brief` and `check` commands.
 
 Plan for free:
@@ -88,7 +88,7 @@ python -I -B "${CLAUDE_SKILL_DIR}/scripts/workflow.py" run "WORK/JOB.json" --exe
 
 - Only `run_oneshot.py` takes `--plan`. Remove it to launch. `workflow.py` plans with its `plan` command and `run_chain.py` with `dry`. `run_tool_worker.py` has no free plan, so its first run is paid.
 - Each launcher takes different flags. Get them from [commands](references/commands.md) before you launch.
-- A workflow can include an extra `context` file. Check it for private data first: every stage sends it to a model.
+- A workflow can include an extra `context` file. Check it for private data first: every model stage sends it to a model.
 - Put the full path to Prefetch's `job_packet.py` in a workflow job's `prefetch` key. `workflow.py` does not search for it. Only `examples/prepare.py` does.
 - Show the model, count, tools and spending allowance. Check the chain's `dry` estimate against its approved cap. Tool workers have no total cap flag. Reserve one `--budget-usd` per worker and one for the probe. With `--skill`, also reserve one per folder for possible [discovery calls](references/skilled-agents.md#get-approval) outside the printed estimate. Use fresh, isolated folders because skill copies and project settings can be replaced.
 - Confirm approval covers the job, data, model and total spend. Existing approval stands within its limits. Naming a skill or recipe grants none.

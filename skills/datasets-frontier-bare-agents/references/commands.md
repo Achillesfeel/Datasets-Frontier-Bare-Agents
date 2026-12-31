@@ -29,7 +29,7 @@ python -I -B scripts/run_oneshot.py --prompt-file "WORK/steps.md" --packet "WORK
 ```
 
 - The plan writes nothing. It prints the model, packet count, jobs, prompt bytes, oversize packets, ceiling and any count to confirm.
-- From 2.8.13 the plan also prints `packet_names` and `warnings`. A warning names a packet that is the prompt file, looks like a brief (`brief*` or `steps*`), or is the wider packet (`NAME.wide.md`) of another packet in the list. A warning leaves nothing out: move the file, or the launch sends it and pays for it. A launch prints the same warnings on standard error.
+- From 2.8.13 the plan also prints `packet_names` and `warnings`. A warning names a packet that is the prompt file, may be a brief (`brief*` or `steps*`), or is the wider packet (`NAME.wide.md`) of another packet in the same folder. A warning leaves nothing out: move the file, or the launch sends it and pays for it. A launch prints the same warnings on standard error.
 - The ceiling is packets times `--budget-usd`, plus US$0.05 for the probe.
 - Exit 0 means the inputs fit the checks. It does not predict a good answer.
 - Exit 10 means at least one packet is too large. Split it.

@@ -196,7 +196,7 @@ assert, any other error or a module that cannot load prints one line and exits 1
    and its probe for free ([where to run it](#run-the-commands)).
    To execute this paid step within the approved data, model and spend, add
    `--execute --cap-usd APPROVED_USD`. Set `check_model` to `opus` or `sonnet`:
-   left unset it falls back to `model`, and Haiku could not draft a usable check for 20 of 48 runs. The job needs no `check` yet. `plan` and `run` require one.
+   left unset it falls back to `model`. Do not use Haiku: with Haiku drafting the check, the ladder stopped 20 of 48 times. The job needs no `check` yet. `plan` and `run` require one.
 2. Read `CHECK.draft.py` in `output` and compare each assert with the brief. If an
    assert disagrees with the brief, or `"compiles"` is `false`, do not use it.
    Settle the difference from what the user typed, or ask if it is not there. Add
@@ -289,7 +289,8 @@ The earlier approval covered the earlier run only. Show the user the new plan's
 - The earlier folder is only read. A resumed run can itself be resumed.
 - A reused batch is adopted in two steps: its `reused.json` says `"state": "pending"` before the answers are copied and
   `"accepted"` after. If a resumed run was stopped during that copy, a later `--reuse` of its output does not take the
-  batch and pays for it again. To keep the paid work, resume from the run it was copied from.
+  batch and pays for it again. The run it was copied from still holds that batch, but batches the stopped run paid for
+  itself are only in its own output. Plan with `--reuse` against each, and resume from the one that repeats less paid work.
 - An alias such as `haiku` counts as the same model even if the provider has moved
   it since. Omit the flag after an update to Bare Agents, or when you cannot confirm
   that each alias still names the model it named when the earlier run was made.
